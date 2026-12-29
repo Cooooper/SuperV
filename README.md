@@ -6,46 +6,48 @@
 </p>
 
 <p align="center">
-  <img src="assets/banner.svg" alt="SuperV v0.4.0 — Native Swift iOS & macOS VPN Client" width="100%">
+  <img src="assets/banner.svg" alt="SuperV v0.5.0 — Native iOS, macOS & Android VPN Client" width="100%">
 </p>
 
 <p align="center">
   <a href="https://github.com/Cooooper/SuperV/actions/workflows/ci.yml"><img src="https://github.com/Cooooper/SuperV/actions/workflows/ci.yml/badge.svg" alt="macOS & iOS CI"></a>
   <a href="https://github.com/Cooooper/SuperV/releases"><img src="https://img.shields.io/github/v/release/Cooooper/SuperV?color=38bdf8" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/Platforms-iOS_17%2B_%7C_macOS_14%2B-2ea44f.svg" alt="Platforms">
+  <img src="https://img.shields.io/badge/Platforms-iOS_17%2B_%7C_macOS_14%2B_%7C_Android_8%2B-2ea44f.svg" alt="Platforms">
 </p>
 
-<h3 align="center">A fast, native Swift &amp; SwiftUI VPN client built for Apple developers — pure-Swift Shadowsocks 2022, Trojan, and VLESS; split-routing rules with SNI sniffing &amp; Fake-IP DNS; a live 50 MB PacketTunnel memory gauge; Apple Shortcuts; and a built-in CLI + MCP server for Claude Code &amp; Codex.</h3>
+<h3 align="center">A fast, native VPN client for <b>iOS 17+, macOS 14+, and Android 8+</b> — pure Swift &amp; Kotlin implementations of Shadowsocks 2022, Trojan, and VLESS; split-routing rules with SNI sniffing &amp; Fake-IP DNS; a live 50 MB memory gauge; Apple Shortcuts &amp; Android Quick Settings Tile; and a built-in CLI + MCP server for Claude Code &amp; Codex.</h3>
 
 <p align="center">
   <a href="#why-superv"><b>Why SuperV</b></a> ·
-  <a href="#whats-in-v040"><b>Features</b></a> ·
+  <a href="#whats-in-v050"><b>Features</b></a> ·
   <a href="#how-traffic-flows"><b>Architecture</b></a> ·
   <a href="#cli--mcp-server-for-developers--ai-agents"><b>CLI &amp; MCP</b></a> ·
   <a href="#build--run"><b>Build &amp; Run</b></a> ·
-  <a href="docs/tun-socks-ss2022-first-principles.md"><b>Engineering Postmortem</b></a>
+  <a href="docs/android.md"><b>Android Guide</b></a> ·
+  <a href="docs/tun-socks-ss2022-first-principles.md"><b>Postmortem</b></a>
 </p>
 
 ---
 
 ## Why SuperV?
 
-Most open-source iOS/macOS proxy apps embed a heavy Go or Rust runtime inside `PacketTunnelProvider`. On **iOS**, Apple enforces a strict **50 MB memory cap** — one GC spike or connection burst and iOS silently kills your VPN.
+Most open-source proxy apps embed a heavy Go or Rust runtime inside a VPN extension. On **iOS**, Apple enforces a strict **50 MB memory cap** — one GC spike or connection burst and iOS silently kills your VPN.
 
-**SuperV stays pure Swift** (paired only with the tiny C-based `hev-socks5-tunnel` for L3 packet framing) and focuses on the developer features other clients ignore:
-- **Zero Go / Zero Rust bloat**: Readable Swift + SwiftUI from top to bottom, running on **iOS 17+** and **macOS 14+**.
-- **Live 50 MB Memory Gauge**: See your exact PacketTunnel RAM (`14.2 / 50 MB`), session peak, and active stream count right on the main screen — no more guessing why iOS killed your tunnel.
+**SuperV stays 100% native on every platform** — **Swift + SwiftUI** on iOS/macOS (paired only with tiny C `hev-socks5-tunnel`) and **Kotlin + Jetpack Compose + `VpnService`** on Android — focusing on the developer features other clients ignore:
+- **Zero Go / Zero Rust bloat across all 3 platforms**: Clean, readable Swift & Kotlin from UI to cryptography, running on **iOS 17+**, **macOS 14+**, and **Android 8.0+**.
+- **Live 50 MB Memory Gauge**: See your exact tunnel RAM (`14.2 / 50 MB`), session peak, and active stream count right on the main screen — no more guessing why your VPN died in the background.
 - **Built-in Rule Explainer & Traffic Inspector**: Type any domain (or tap any connection row) to see *which exact rule* matched (`PROXY`, `DIRECT`, or `REJECT`) and override it in one click.
 - **First VPN Client with Native CLI + MCP Server**: Script SuperV from your terminal (`superv-cli`) or let Claude Code / Codex / OpenCode diagnose blocked domains, inspect recent traffic, switch nodes, and grab proxy env vars via `superv-mcp.py`.
 
 ---
 
-## What's in v0.4.0
+## What's in v0.5.0
 
 | Category | Capabilities |
 |---|---|
-| **Pure-Swift Protocols** | **Shadowsocks 2022** (`2022-blake3-aes-128/256-gcm` + `Blake3.swift`), **Shadowsocks AEAD**, **Trojan (TLS + SHA-224)**, **VLESS v0 (TLS)**, **HTTP / HTTPS**, **SOCKS5** |
+| **3-Platform Native** | **iOS 17+ & macOS 14+** (Swift/SwiftUI + `NEPacketTunnelProvider`) · **Android 8.0+** (Kotlin/Jetpack Compose + `VpnService` + Quick Settings Tile) |
+| **Pure-Native Protocols** | **Shadowsocks 2022** (`2022-blake3-aes-128/256-gcm` + zero-dep `BLAKE3`), **Shadowsocks AEAD**, **Trojan (TLS + SHA-224)**, **VLESS v0 (TLS)**, **HTTP / HTTPS**, **SOCKS5** |
 | **Smart Split Routing** | Clash YAML `rules:` & Surge `[Rule]` (`DOMAIN`, `DOMAIN-SUFFIX`, `DOMAIN-KEYWORD`, `IP-CIDR`, `FINAL`), custom per-domain overrides, `Rule / Global / Direct` modes |
 | **L3 Deep Visibility** | Passive **TLS ClientHello SNI & HTTP Host sniffer**, bounded 4,096-entry **Fake-IP DNS (`198.18.0.0/15`)**, and bounded **SOCKS5 UDP ASSOCIATE** relay |
 | **Speed & Diagnostics** | Concurrent TCP latency test across all nodes, one-tap **Select Fastest Node**, live **50 MB Memory Gauge**, interactive **Rule Match Explainer** |
@@ -120,6 +122,10 @@ python3 -E -S -m unittest Tests/test_cli_mcp.py -v
 # 4. Build macOS 14+ & iOS 17+ (unsigned compile checks)
 SUPERV_MAC_NOSIGN=1 ./scripts/build-mac.sh
 xcodebuild -project SuperV.xcodeproj -scheme SuperV -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+# 5. Test & build Android (Kotlin + Jetpack Compose + VpnService)
+./scripts/test-android.sh
+./scripts/build-android.sh
 ```
 
 To run on a real iPhone or signed Mac: set your Apple Developer Team, Bundle ID prefix (`dev.superv.app`), and App Group (`group.dev.superv.app`) in `project.yml`, run `xcodegen generate`, enable **Network Extensions → Packet Tunnel** and **App Groups**, and build from Xcode. See [docs/macos.md](docs/macos.md) for macOS signing details.

@@ -6,24 +6,25 @@
 </p>
 
 <p align="center">
-  <img src="assets/banner.svg" alt="SuperV v0.4.0 — 原生 Swift iOS / macOS VPN 客户端" width="100%">
+  <img src="assets/banner.svg" alt="SuperV v0.5.0 — 原生 iOS / macOS / Android VPN 客户端" width="100%">
 </p>
 
 <p align="center">
   <a href="https://github.com/Cooooper/SuperV/actions/workflows/ci.yml"><img src="https://github.com/Cooooper/SuperV/actions/workflows/ci.yml/badge.svg" alt="macOS & iOS CI"></a>
   <a href="https://github.com/Cooooper/SuperV/releases"><img src="https://img.shields.io/github/v/release/Cooooper/SuperV?color=38bdf8" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/Platforms-iOS_17%2B_%7C_macOS_14%2B-2ea44f.svg" alt="Platforms">
+  <img src="https://img.shields.io/badge/Platforms-iOS_17%2B_%7C_macOS_14%2B_%7C_Android_8%2B-2ea44f.svg" alt="Platforms">
 </p>
 
-<h3 align="center">用纯 Swift + SwiftUI 打造的原生 iOS 17+ / macOS 14+ VPN 客户端：纯 Swift 实现 SS2022 / Trojan / VLESS、分流规则引擎与 SNI 嗅探、实时 50 MB 扩展内存水位监控、Apple 快捷指令，以及自带给开发者和 AI Agent 用的 CLI + MCP Server。</h3>
+<h3 align="center">原生 <b>iOS 17+ / macOS 14+ / Android 8+</b> 三端 VPN 客户端：纯 Swift 与纯 Kotlin 实现 SS2022 / Trojan / VLESS、分流规则与 SNI/Fake-IP、实时 50 MB 内存水位监控、Apple 快捷指令与 Android 快捷磁贴，以及给开发者和 AI Agent 用的 CLI + MCP Server。</h3>
 
 <p align="center">
   <a href="#为什么写-superv"><b>为什么做它</b></a> ·
-  <a href="#v040-核心能力"><b>功能清单</b></a> ·
+  <a href="#v050-核心能力"><b>功能清单</b></a> ·
   <a href="#流量怎么走"><b>架构图</b></a> ·
   <a href="#开发者-cli-与-mcp-server"><b>CLI 与 MCP</b></a> ·
   <a href="#编译与运行"><b>编译运行</b></a> ·
+  <a href="docs/android.md"><b>Android 说明</b></a> ·
   <a href="docs/tun-socks-ss2022-first-principles.md"><b>排障复盘长文</b></a>
 </p>
 
@@ -31,21 +32,22 @@
 
 ## 为什么写 SuperV？
 
-市面上绝大多数开源的 iOS / macOS 代理软件，底层都在 NetworkExtension 里塞了一个庞大的 Go 或 Rust 内核。一到 **iOS** 上，苹果对 `PacketTunnelProvider` 卡死了 **50 MB 内存红线**——GC 一抖动或者并发一高，系统直接把后台扩展杀掉、VPN 莫名断开。
+市面上绝大多数开源代理客户端，底层都塞了一个庞大的 Go 或 Rust 内核。一到 **iOS** 上，苹果对 `PacketTunnelProvider` 卡死了 **50 MB 内存红线**——GC 一抖动或者并发一高，系统直接把后台扩展杀掉、VPN 莫名断开。
 
-**SuperV 走了一条极简、透明、完全原生的路**：
-- **不塞 Go / Rust 重内核**：从 UI 到加密出站全部用清晰可读的 **Swift + SwiftUI** 写成，仅搭配极轻量的 C 版 `hev-socks5-tunnel` 处理 L3 收发包，兼容 **iOS 17+** 和 **macOS 14+**。
-- **实时 50 MB 内存水位条**：主界面和流量页直接显示当前 PacketTunnel 物理内存（如 `14.2 / 50 MB`）、历史峰值和活跃流数，彻底告别“不知道为什么后台断连”。
+**SuperV 三端全部坚持极简、透明、纯原生实现**：
+- **不塞 Go / Rust 重内核**：iOS 17+ / macOS 14+ 用纯 **Swift + SwiftUI**（仅配极轻量 C 版 `hev-socks5-tunnel`），**Android 8.0+** 用纯 **Kotlin + Jetpack Compose + `VpnService`**，三端视觉风格与核心协议完全对齐。
+- **实时 50 MB 内存水位条**：主界面和流量页直接显示实时内存（如 `14.2 / 50 MB`）、历史峰值和活跃流数，彻底告别“不知道为什么后台断连”。
 - **规则命中测试器 + 流量检查器**：输入任意域名（或点开任意一条流量记录），立刻告诉你命中了哪条规则、走了 `PROXY` / `DIRECT` / `REJECT`，还能一键加入自定义规则覆写。
 - **给开发者与 AI Coding Agent 做的控制面**：macOS 端内置仅监听本机回环（`127.0.0.1:18891`）的控制 API，配套零依赖的 `superv-cli` 和原生 stdio **MCP Server（`superv-mcp.py`）**，终端和 Claude Code / Codex 都能直接查状态、排障域名、切节点和导出代理环境变量。
 
 ---
 
-## v0.4.0 核心能力
+## v0.5.0 核心能力
 
 | 模块 | 具体能力 |
 |---|---|
-| **纯 Swift 协议栈** | **Shadowsocks 2022**（`2022-blake3-aes-128/256-gcm` + 零依赖 `Blake3.swift`）、**Shadowsocks AEAD**、**Trojan（TLS + SHA-224）**、**VLESS v0（TLS）**、**HTTP / HTTPS**、**SOCKS5** |
+| **三端原生覆盖** | **iOS 17+ / macOS 14+**（Swift + SwiftUI + `NEPacketTunnelProvider`）· **Android 8.0+**（Kotlin + Jetpack Compose + `VpnService` + 下拉快捷磁贴） |
+| **纯原生协议栈** | **Shadowsocks 2022**（`2022-blake3-aes-128/256-gcm` + 零依赖 `BLAKE3`）、**Shadowsocks AEAD**、**Trojan（TLS + SHA-224）**、**VLESS v0（TLS）**、**HTTP / HTTPS**、**SOCKS5** |
 | **规则分流引擎** | 自动解析 Clash YAML `rules:` 与 Surge `[Rule]`（`DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`IP-CIDR`、`FINAL`），支持自定义高优先级覆写规则及「规则 / 全局 / 直连」三模式热切换 |
 | **L3 嗅探与 Fake-IP** | 被动 **TLS ClientHello SNI & HTTP Host 嗅探**、有界 4,096 条 LRU **Fake-IP DNS（`198.18.0.0/15`）**、有界 **SOCKS5 UDP ASSOCIATE** 转发 |
 | **测速与诊断** | 全部节点并发 TCP 测速 + 一键「选最快」、实时 **50 MB 扩展内存水位条**、交互式 **规则命中测试器** |
@@ -119,6 +121,10 @@ python3 -E -S -m unittest Tests/test_cli_mcp.py -v
 # 4. 验证 macOS 14+ 与 iOS 17+ 编译（无需签名）
 SUPERV_MAC_NOSIGN=1 ./scripts/build-mac.sh
 xcodebuild -project SuperV.xcodeproj -scheme SuperV -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+# 5. 跑 Android 单元测试并打 Debug APK（纯 Kotlin + Jetpack Compose + VpnService）
+./scripts/test-android.sh
+./scripts/build-android.sh
 ```
 
 想装到自己手机或签名运行 Mac 版：把 `project.yml` 里的 `DEVELOPMENT_TEAM`、Bundle ID 前缀（`dev.superv.app`）和 App Group（`group.dev.superv.app`）改成自己的开发者账号配置，重跑 `xcodegen generate` 后用 Xcode 编译即可（签名细节见 [docs/macos.md](docs/macos.md)）。

@@ -15,13 +15,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
 </p>
 
-<h3 align="center">Client VPN natif Swift &amp; SwiftUI pour iOS 17+ et macOS 14+ : Shadowsocks 2022, Trojan et VLESS en Swift pur, moteur de règles avec SNI et Fake-IP DNS, jauge mémoire 50 Mo en direct, Raccourcis Apple, et CLI + serveur MCP intégrés pour développeurs et agents IA.</h3>
+<h3 align="center">Client VPN natif pour iOS 17+, macOS 14+ et Android 8+ (Swift &amp; Kotlin) : Shadowsocks 2022, Trojan et VLESS natifs, moteur de règles avec SNI et Fake-IP DNS, jauge mémoire 50 Mo en direct, Raccourcis Apple &amp; Tuile Android, et CLI + serveur MCP intégrés.</h3>
 
 ---
 
-## Points forts de la v0.4.0
+## Points forts de la v0.5.0
 
-- **Zéro runtime Go / Rust &amp; Jauge 50 Mo en direct** : suivi temps réel de l'empreinte RAM de PacketTunnel pour éviter les arrêts OOM sur iOS.
+- **3 plateformes natives (zéro Go / Rust)** : iOS 17+ / macOS 14+ (Swift/SwiftUI) et **Android 8.0+** (Kotlin/Jetpack Compose + `VpnService` + tuile de réglages rapides), avec jauge mémoire 50 Mo en direct.
 - **Protocoles en Swift pur** : Shadowsocks 2022 (`BLAKE3`), Shadowsocks AEAD, **Trojan (TLS)**, **VLESS v0 (TLS)**, HTTP/HTTPS, SOCKS5.
 - **Routage intelligent &amp; diagnostic** : règles Clash/Surge (`Rule / Global / Direct`), sniffer TLS SNI / HTTP Host, Fake-IP DNS (`198.18.0.0/15`), relais UDP SOCKS5, testeur de règles et mesure concurrente de latence.
 - **Écosystème Apple &amp; CLI / MCP** : App Intents / Siri, synchro iCloud optionnelle, API loopback macOS (`127.0.0.1:18891`), `scripts/superv-cli` et serveur MCP `scripts/superv-mcp.py`.
