@@ -60,7 +60,7 @@ struct SuperVWidgetEntry: TimelineEntry {
 
     private static func cleanNodeName(_ raw: String?) -> String {
         guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return "打开导入订阅"
+            return "未选择节点"
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let scalars = trimmed.first.map { Array($0.unicodeScalars) } ?? []
@@ -128,148 +128,161 @@ struct SuperVWidgetView: View {
         entry.isConnected ? WidgetPalette.success : WidgetPalette.tint
     }
 
+    private var ambientBackground: some View {
+        ZStack {
+            Color(.secondarySystemGroupedBackground)
+            RadialGradient(
+                colors: [accentColor.opacity(entry.isConnected ? 0.13 : 0.08), .clear],
+                center: .topTrailing,
+                startRadius: 4,
+                endRadius: 150
+            )
+        }
+    }
+
+    /// 2×2 Small Widget — Apple Home–inspired serene toggle tile (circular power orb + clean typography, zero boxy buttons)
     private var smallView: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center) {
+            HStack(alignment: .top) {
                 ZStack {
-                    Circle().fill(accentColor.opacity(0.14))
-                    Image(systemName: entry.isConnected ? "lock.shield.fill" : "shield")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(accentColor)
+                    Circle()
+                        .fill(WidgetPalette.gradient(connected: entry.isConnected))
+                        .shadow(color: accentColor.opacity(0.28), radius: 6, y: 3)
+                    Image(systemName: entry.isConnected ? "lock.shield.fill" : "power")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
-                .frame(width: 34, height: 34)
+                .frame(width: 40, height: 40)
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 6)
 
                 Text(entry.routingMode.displayName)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(accentColor)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                     .background(accentColor.opacity(0.12), in: Capsule())
+            }
+
+            Spacer(minLength: 10)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.statusText)
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Text(entry.nodeName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
-            Text(entry.statusText)
-                .font(.system(size: 18, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            Text(entry.nodeName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(.top, 2)
-
-            Spacer(minLength: 10)
-
             HStack(spacing: 5) {
-                Image(systemName: entry.isConnected ? "poweroff" : "power")
-                    .font(.system(size: 11, weight: .bold))
-                Text(entry.isConnected ? "断开连接" : "一键连接")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: 6, height: 6)
+                if entry.isConnected, let mem = entry.memoryMB {
+                    Text(String(format: "%.1f / 50 MB", mem))
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(entry.isConnected ? "轻点断开" : "轻点连接")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .background(WidgetPalette.gradient(connected: entry.isConnected), in: Capsule())
         }
-        .padding(2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .widgetURL(URL(string: "superv://toggle"))
-        .containerBackground(for: .widget) {
-            Color(.secondarySystemGroupedBackground)
-        }
+        .containerBackground(for: .widget) { ambientBackground }
     }
 
+    /// 4×2 Medium Widget — Clean top row (identity + compact tactile capsule toggle) + serene bottom Apple segmented pill bar
     private var mediumView: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    ZStack {
-                        Circle().fill(accentColor.opacity(0.14))
-                        Image(systemName: entry.isConnected ? "lock.shield.fill" : "shield")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(accentColor)
-                    }
-                    .frame(width: 36, height: 36)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                ZStack {
+                    Circle().fill(accentColor.opacity(0.13))
+                    Circle()
+                        .strokeBorder(accentColor.opacity(0.26), lineWidth: 1)
+                        .padding(3)
+                    Image(systemName: entry.isConnected ? "lock.shield.fill" : "shield")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(accentColor)
+                }
+                .frame(width: 42, height: 42)
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("SuperV")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
                         Text(entry.statusText)
                             .font(.system(size: 17, weight: .bold, design: .rounded))
                             .foregroundStyle(.primary)
+                        if entry.isConnected, let mem = entry.memoryMB {
+                            Text(String(format: "%.1f MB", mem))
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(accentColor)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(accentColor.opacity(0.12), in: Capsule())
+                        }
                     }
+                    Text(entry.nodeName)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 8)
 
-                Text(entry.nodeName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(accentColor)
-                        .frame(width: 6, height: 6)
-                    if entry.isConnected, let mem = entry.memoryMB {
-                        Text(String(format: "%.1f / 50 MB", mem))
-                            .font(.system(size: 11, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("\(entry.routingMode.displayName)模式")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            VStack(spacing: 8) {
+                // Compact, proportioned Apple-style Capsule CTA (never a giant square brick)
                 Link(destination: URL(string: "superv://toggle")!) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: entry.isConnected ? "poweroff" : "power")
-                            .font(.system(size: 13, weight: .bold))
-                        Text(entry.isConnected ? "断开连接" : "立即连接")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .font(.system(size: 12, weight: .bold))
+                        Text(entry.isConnected ? "断开" : "连接")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
                     }
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(
-                        WidgetPalette.gradient(connected: entry.isConnected),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    )
-                }
-
-                HStack(spacing: 5) {
-                    modeLink(.rule)
-                    modeLink(.global)
-                    modeLink(.direct)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(WidgetPalette.gradient(connected: entry.isConnected), in: Capsule())
+                    .shadow(color: accentColor.opacity(0.26), radius: 6, y: 3)
                 }
             }
-            .frame(width: 148)
+
+            Spacer(minLength: 14)
+
+            // Calm full-width Apple segmented capsule track for routing modes
+            HStack(spacing: 4) {
+                modeSegment(.rule)
+                modeSegment(.global)
+                modeSegment(.direct)
+            }
+            .padding(3)
+            .background(Color.primary.opacity(0.06), in: Capsule())
         }
-        .padding(2)
-        .containerBackground(for: .widget) {
-            Color(.secondarySystemGroupedBackground)
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .containerBackground(for: .widget) { ambientBackground }
     }
 
-    private func modeLink(_ mode: RoutingMode) -> some View {
+    private func modeSegment(_ mode: RoutingMode) -> some View {
         let active = entry.routingMode == mode
         return Link(destination: URL(string: "superv://mode/\(mode.rawValue)")!) {
             Text(mode.displayName)
-                .font(.system(size: 11, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? .white : .secondary)
+                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? accentColor : .secondary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(
-                    active ? accentColor : Color.primary.opacity(0.08),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                )
+                .padding(.vertical, 7)
+                .background {
+                    if active {
+                        Capsule()
+                            .fill(Color(.systemBackground))
+                            .shadow(color: Color.black.opacity(0.06), radius: 2, y: 1)
+                    }
+                }
         }
     }
 
