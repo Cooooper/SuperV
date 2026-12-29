@@ -135,40 +135,40 @@ struct SuperVWidgetView: View {
                 colors: [accentColor.opacity(entry.isConnected ? 0.13 : 0.08), .clear],
                 center: .topTrailing,
                 startRadius: 4,
-                endRadius: 150
+                endRadius: 160
             )
         }
     }
 
-    /// 2×2 Small Widget — Apple Home–inspired serene toggle tile (circular power orb + clean typography, zero boxy buttons)
+    /// 2×2 Small Widget — 44pt Apple HIG circular power orb + crisp typography + clean status footer
     private var smallView: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
                 ZStack {
                     Circle()
                         .fill(WidgetPalette.gradient(connected: entry.isConnected))
-                        .shadow(color: accentColor.opacity(0.28), radius: 6, y: 3)
+                        .shadow(color: accentColor.opacity(0.28), radius: 7, y: 3)
                     Image(systemName: entry.isConnected ? "lock.shield.fill" : "power")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(.white)
                 }
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
 
                 Spacer(minLength: 6)
 
                 Text(entry.routingMode.displayName)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(accentColor)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(accentColor.opacity(0.12), in: Capsule())
             }
 
-            Spacer(minLength: 10)
+            Spacer(minLength: 8)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.statusText)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
@@ -190,7 +190,7 @@ struct SuperVWidgetView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     Text(entry.isConnected ? "轻点断开" : "轻点连接")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -200,68 +200,67 @@ struct SuperVWidgetView: View {
         .containerBackground(for: .widget) { ambientBackground }
     }
 
-    /// 4×2 Medium Widget — Clean top row (identity + compact tactile capsule toggle) + serene bottom Apple segmented pill bar
+    /// 4×2 Medium Widget — Exact Apple HIG 44pt thumb-friendly Capsule CTA (110×44pt) + 40pt segmented mode track
     private var mediumView: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 ZStack {
                     Circle().fill(accentColor.opacity(0.13))
                     Circle()
-                        .strokeBorder(accentColor.opacity(0.26), lineWidth: 1)
+                        .strokeBorder(accentColor.opacity(0.26), lineWidth: 1.2)
                         .padding(3)
                     Image(systemName: entry.isConnected ? "lock.shield.fill" : "shield")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(accentColor)
                 }
-                .frame(width: 42, height: 42)
+                .frame(width: 46, height: 46)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(entry.statusText)
-                            .font(.system(size: 17, weight: .bold, design: .rounded))
-                            .foregroundStyle(.primary)
-                        if entry.isConnected, let mem = entry.memoryMB {
-                            Text(String(format: "%.1f MB", mem))
-                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(accentColor)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(accentColor.opacity(0.12), in: Capsule())
-                        }
-                    }
-                    Text(entry.nodeName)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.statusText)
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
+                    if entry.isConnected, let mem = entry.memoryMB {
+                        Text("\(entry.nodeName) · \(String(format: "%.1f MB", mem))")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text(entry.nodeName)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
+                .layoutPriority(1)
 
                 Spacer(minLength: 8)
 
-                // Compact, proportioned Apple-style Capsule CTA (never a giant square brick)
+                // Apple HIG 42pt-tall thumb-comfortable Capsule CTA (exact 102×42pt proportion)
                 Link(destination: URL(string: "superv://toggle")!) {
-                    HStack(spacing: 5) {
-                        Image(systemName: entry.isConnected ? "poweroff" : "power")
-                            .font(.system(size: 12, weight: .bold))
+                    HStack(spacing: 6) {
+                        Image(systemName: "power")
+                            .font(.system(size: 14, weight: .bold))
                         Text(entry.isConnected ? "断开" : "连接")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
+                    .frame(width: 102, height: 42)
                     .background(WidgetPalette.gradient(connected: entry.isConnected), in: Capsule())
-                    .shadow(color: accentColor.opacity(0.26), radius: 6, y: 3)
+                    .shadow(color: accentColor.opacity(0.28), radius: 7, y: 3)
                 }
             }
 
             Spacer(minLength: 14)
 
-            // Calm full-width Apple segmented capsule track for routing modes
+            // Full-width Apple segmented capsule track (40pt comfortable touch height)
             HStack(spacing: 4) {
                 modeSegment(.rule)
                 modeSegment(.global)
                 modeSegment(.direct)
             }
             .padding(3)
+            .frame(height: 40)
             .background(Color.primary.opacity(0.06), in: Capsule())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -272,15 +271,14 @@ struct SuperVWidgetView: View {
         let active = entry.routingMode == mode
         return Link(destination: URL(string: "superv://mode/\(mode.rawValue)")!) {
             Text(mode.displayName)
-                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                .font(.system(size: 13, weight: active ? .semibold : .medium))
                 .foregroundStyle(active ? accentColor : .secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {
                     if active {
                         Capsule()
                             .fill(Color(.systemBackground))
-                            .shadow(color: Color.black.opacity(0.06), radius: 2, y: 1)
+                            .shadow(color: Color.black.opacity(0.07), radius: 2, y: 1)
                     }
                 }
         }
