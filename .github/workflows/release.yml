@@ -28,32 +28,46 @@ jobs:
           name: android-release
           path: dist-android/*
 
-  release:
-    needs: [build-android]
+  build-macos:
     runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift & CLI/MCP test suites
+        run: |
+          ./scripts/test-mac.sh
+          python3 -E -S -m unittest Tests/test_cli_mcp.py -v
+      - name: Build SuperVMac & package macOS assets
+        run: |
+          SUPERV_MAC_NOSIGN=1 ./scripts/build-mac.sh
+          mkdir -p dist-macos
+          TAG="${GITHUB_REF_NAME}"
+          ditto -c -k --sequesterRsrc --keepParent /tmp/SuperVMac-dd/Build/Products/Debug/SuperVMac.app "dist-macos/SuperVMac-${TAG}-macos-unsigned.zip"
+          cp scripts/superv-cli "dist-macos/superv-cli"
+          cp scripts/superv-mcp.py "dist-macos/superv-mcp.py"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: dist-macos/*
+
+  release:
+    needs: [build-android, build-macos]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: android-release
           path: dist
-      - name: Run Swift & CLI/MCP test suites
-        run: |
-          ./scripts/test-mac.sh
-          python3 -E -S -m unittest Tests/test_cli_mcp.py -v
-      - name: Build SuperVMac & package release assets
-        run: |
-          SUPERV_MAC_NOSIGN=1 ./scripts/build-mac.sh
-          mkdir -p dist
-          TAG="${GITHUB_REF_NAME}"
-          ditto -c -k --sequesterRsrc --keepParent /tmp/SuperVMac-dd/Build/Products/Debug/SuperVMac.app "dist/SuperVMac-${TAG}-macos-unsigned.zip"
-          cp scripts/superv-cli "dist/superv-cli"
-          cp scripts/superv-mcp.py "dist/superv-mcp.py"
-          (cd dist && shasum -a 256 * > SHA256SUMS.txt)
-      - name: Publish GitHub Release
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release
+          path: dist
+      - name: Generate SHA256SUMS & publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist
           TAG="${GITHUB_REF_NAME}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
