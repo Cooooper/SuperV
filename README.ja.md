@@ -6,6 +6,10 @@
 </p>
 
 <p align="center">
+  <img src="assets/icon.png" alt="SuperV Icon" width="112">
+</p>
+
+<p align="center">
   <img src="assets/banner.svg" alt="SuperV v0.6.0 — ネイティブ iOS / macOS / Android VPN クライアント" width="100%">
 </p>
 
