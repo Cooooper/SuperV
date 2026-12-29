@@ -1,0 +1,38 @@
+name: SuperV Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift & CLI/MCP test suites
+        run: |
+          ./scripts/test-mac.sh
+          python3 -E -S -m unittest Tests/test_cli_mcp.py -v
+      - name: Build SuperVMac (unsigned release archive)
+        run: |
+          SUPERV_MAC_NOSIGN=1 ./scripts/build-mac.sh
+          mkdir -p dist
+          TAG="${GITHUB_REF_NAME}"
+          ditto -c -k --sequesterRsrc --keepParent /tmp/SuperVMac-dd/Build/Products/Debug/SuperVMac.app "dist/SuperVMac-${TAG}-macos-unsigned.zip"
+          cp scripts/superv-cli "dist/superv-cli"
+          cp scripts/superv-mcp.py "dist/superv-mcp.py"
+          (cd dist && shasum -a 256 * > SHA256SUMS.txt)
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "SuperV ${TAG}" --generate-notes
+          fi

@@ -28,6 +28,13 @@ enum AppGroup {
         /// Durable TUN stack status (not overwritten by per-stream handshake lines).
         static let tunMode = "tunMode"
         static let socksAcceptCount = "socksAcceptCount"
+        /// v0.2+ rule-based routing & custom rules
+        static let routingMode = "routingMode"
+        static let subscriptionRulesJSON = "subscriptionRulesJSON"
+        static let customRulesText = "customRulesText"
+        /// v0.4+ iCloud sync & local developer control API
+        static let iCloudSyncEnabled = "iCloudSyncEnabled"
+        static let localControlAPIEnabled = "localControlAPIEnabled"
     }
 
     static var containerURL: URL? {
@@ -40,6 +47,10 @@ enum AppGroup {
 
     static var trafficLogFileURL: URL? {
         containerURL?.appendingPathComponent("traffic-log.jsonl")
+    }
+
+    static var widgetSnapshotFileURL: URL? {
+        containerURL?.appendingPathComponent("widget-snapshot.json")
     }
 }
 

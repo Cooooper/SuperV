@@ -8,6 +8,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var proxyServer: LocalHTTPProxy?
     private var socksServers: [LocalSOCKS5Server] = []
     private var bridge: UpstreamBridge?
+    private var ruleEngine = RuleEngine.loadFromAppGroup()
+    private let fakeIPPool = FakeIPPool(capacity: 4096)
     private var activeNode: ProxyNode?
     private let proxyPort: UInt16 = 18888
     private let socksPort: UInt16 = 18889
@@ -103,10 +105,25 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 do {
                     let dial = remoteIP ?? node.server
-                    let bridge = UpstreamBridge(node: node, dialHost: dial, queue: self.bridgeQueue, localHTTPPort: self.proxyPort)
+                    self.ruleEngine.reloadFromAppGroup()
+                    self.fakeIPPool.reset()
+                    let bridge = UpstreamBridge(
+                        node: node,
+                        dialHost: dial,
+                        queue: self.bridgeQueue,
+                        localHTTPPort: self.proxyPort,
+                        ruleEngine: self.ruleEngine,
+                        fakeIPPool: self.fakeIPPool
+                    )
                     self.bridge = bridge
 
-                    let http = LocalHTTPProxy(port: self.proxyPort, upstream: node, dialHost: dial)
+                    let http = LocalHTTPProxy(
+                        port: self.proxyPort,
+                        upstream: node,
+                        dialHost: dial,
+                        ruleEngine: self.ruleEngine,
+                        fakeIPPool: self.fakeIPPool
+                    )
                     try http.start()
                     self.proxyServer = http
 
@@ -669,14 +686,38 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let raw = String(data: messageData, encoding: .utf8) ?? ""
         if raw == "trafficMetrics" {
             let stats = Socks5Tunnel.stats
+            let counters = TunnelRuntimeCounters.snapshot
+            let memMB = currentMemoryFootprintMB()
             let metrics = TunnelTrafficMetrics(
                 sessionID: trafficSessionID,
                 sampleTime: ProcessInfo.processInfo.systemUptime,
                 uploadedBytes: tun2socksStarted ? stats.up.bytes : 0,
                 downloadedBytes: tun2socksStarted ? stats.down.bytes : 0,
-                connectionCount: TunnelRuntimeCounters.snapshot.accept
+                connectionCount: counters.accept,
+                memoryFootprintMB: memMB,
+                peakMemoryMB: peakMemoryMB,
+                activeStreams: counters.active,
+                routingMode: ruleEngine.mode.rawValue,
+                fakeIPCount: fakeIPPool.count
             )
             completionHandler?(try? JSONEncoder().encode(metrics))
+            return
+        }
+        if raw.hasPrefix("setMode:") {
+            let modeRaw = String(raw.dropFirst("setMode:".count))
+            if let mode = RoutingMode(rawValue: modeRaw) {
+                ruleEngine.setMode(mode)
+                AppGroup.defaults.set(mode.rawValue, forKey: AppGroup.Key.routingMode)
+                AppGroup.defaults.synchronize()
+                completionHandler?(Data("ok".utf8))
+            } else {
+                completionHandler?(Data("invalid-mode".utf8))
+            }
+            return
+        }
+        if raw == "reloadRules" {
+            ruleEngine.reloadFromAppGroup()
+            completionHandler?(Data("ok".utf8))
             return
         }
         if raw == "probe" {

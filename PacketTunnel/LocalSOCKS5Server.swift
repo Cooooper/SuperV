@@ -64,17 +64,26 @@ final class LocalSOCKS5Server {
     private let bindHost: String
     private let bridge: UpstreamBridge
     private let isProbeListener: Bool
+    private let enableUDPRelay: Bool
     private let acceptQueue = DispatchQueue(label: "dev.superv.app.socks.accept")
     private let serveQueue = DispatchQueue(label: "dev.superv.app.socks.serve", attributes: .concurrent)
+    private let udpQueue = DispatchQueue(label: "dev.superv.app.socks.udp")
     private var listenFD: Int32 = -1
     private var source: DispatchSourceRead?
     private var running = false
 
-    init(port: UInt16, bindHost: String, bridge: UpstreamBridge, isProbeListener: Bool = false) {
+    init(
+        port: UInt16,
+        bindHost: String,
+        bridge: UpstreamBridge,
+        isProbeListener: Bool = false,
+        enableUDPRelay: Bool = false
+    ) {
         self.port = port
         self.bindHost = bindHost
         self.bridge = bridge
         self.isProbeListener = isProbeListener
+        self.enableUDPRelay = enableUDPRelay
     }
 
     var upstreamBridge: UpstreamBridge { bridge }
@@ -231,17 +240,43 @@ final class LocalSOCKS5Server {
             }
             let count = TunnelRuntimeCounters.incrementAccept(isProbe: isProbeListener)
             let note = isProbeListener ? "PROBE #\(count)" : "CONNECT #\(count)"
-            let event = TrafficEvent(host: host, port: Int(port), method: "SOCKS", note: note)
+            let event = TrafficEvent(
+                host: host,
+                port: Int(port),
+                method: "SOCKS",
+                note: note,
+                plane: isProbeListener ? "PROBE" : "L3",
+                nodeName: bridge.node.name
+            )
             TrafficLogStore.append(event)
             bridge.startStream(clientFD: clientFD, host: host, port: Int(port), seed: Data(), event: isProbeListener ? nil : event)
         case 0x03:
-            // UDP relay is not implemented yet. Reply Command Not Supported (0x07) so hev
-            // immediately reclaims the session stack and QUIC/HTTP3 clients fail over to TCP
-            // instead of pinning a thread + 64 KB buffer per UDP association until timeout.
             _ = TunnelRuntimeCounters.incrementUdpAssociate()
-            var reply: [UInt8] = [0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0]
-            _ = write(clientFD, &reply, reply.count)
-            close(clientFD)
+            if enableUDPRelay,
+               let assoc = SOCKS5UDPAssociation(
+                   controlFD: clientFD,
+                   bindHost: bindHost == "0.0.0.0" ? "127.0.0.1" : bindHost,
+                   queue: udpQueue,
+                   ruleEngine: bridge.ruleEngine ?? RuleEngine(),
+                   fakeIPPool: bridge.fakeIPPool,
+                   allowFakeIPDNS: bridge.fakeIPPool != nil
+               ) {
+                var reply: [UInt8] = [
+                    0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1,
+                    UInt8(assoc.bindPort >> 8), UInt8(assoc.bindPort & 0xff),
+                ]
+                guard write(clientFD, &reply, reply.count) == reply.count else {
+                    assoc.close()
+                    return
+                }
+                assoc.start()
+            } else {
+                // Reply Command Not Supported (0x07) so hev reclaims the session immediately
+                // and QUIC/HTTP3 clients fail over cleanly to TCP.
+                var reply: [UInt8] = [0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0]
+                _ = write(clientFD, &reply, reply.count)
+                close(clientFD)
+            }
         default:
             var reply: [UInt8] = [0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0]
             _ = write(clientFD, &reply, reply.count)

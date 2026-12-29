@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""SuperV macOS CLI — zero-dependency Python 3 standard-library client for SuperV's
+loopback control plane (127.0.0.1:18891).
+
+Usage examples:
+  superv-cli status
+  superv-cli nodes
+  superv-cli switch "Tokyo"
+  superv-cli mode rule
+  superv-cli explain api.openai.com
+  superv-cli traffic --limit 20
+  eval "$(superv-cli env)"
+"""
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+DEFAULT_HOST = os.environ.get("SUPERV_API_HOST", "127.0.0.1")
+DEFAULT_PORT = int(os.environ.get("SUPERV_API_PORT", "18891"))
+
+
+def request_api(host, port, method, path, payload=None, timeout=15.0):
+    url = f"http://{host}:{port}{path}"
+    data = None
+    headers = {"Accept": "application/json"}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return resp.status, json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        try:
+            body = json.loads(raw)
+        except Exception:
+            body = {"ok": False, "error": raw or str(exc)}
+        return exc.code, body
+    except urllib.error.URLError as exc:
+        return 0, {
+            "ok": False,
+            "error": (
+                f"Cannot reach SuperV control API at {host}:{port} ({exc.reason}). "
+                "Make sure SuperVMac is running and Local Control API is enabled in Settings."
+            ),
+        }
+
+
+def print_status(data):
+    conn = "CONNECTED" if data.get("connected") else data.get("status", "UNKNOWN")
+    print(f"Status:       {conn}")
+    print(f"Routing Mode: {data.get('routing_mode', '-')}")
+    print(f"Active Node:  {data.get('selected_node') or '-'} ({data.get('selected_protocol') or '-'})")
+    print(f"Proxies:      HTTP {data.get('http_proxy', '-')} | SOCKS5 {data.get('socks5_proxy', '-')}")
+    if "memory_mb" in data:
+        print(
+            f"Memory:       {data['memory_mb']:.1f} MB / 50.0 MB "
+            f"(peak {data.get('peak_memory_mb', 0):.1f} MB, active streams {data.get('active_streams', 0)})"
+        )
+    if data.get("connectivity"):
+        print(f"Connectivity: {data['connectivity']}")
+
+
+def print_nodes(data):
+    nodes = data.get("nodes", [])
+    if not nodes:
+        print("No nodes loaded.")
+        return
+    for item in nodes:
+        mark = "*" if item.get("selected") else " "
+        rtt = item.get("latency_ms")
+        rtt_str = f"{rtt} ms" if isinstance(rtt, int) and rtt > 0 else ("timeout" if rtt == -1 else "-")
+        print(f"{mark} {item['name']}  [{item.get('protocol', item['type'])}]  {item['server']}:{item['port']}  ({rtt_str})")
+
+
+def print_traffic(data):
+    events = data.get("events", [])
+    if not events:
+        print("No recent traffic events.")
+        return
+    for ev in events:
+        action = ev.get("action", "PROXY")
+        rule = ev.get("rule", "-")
+        plane = ev.get("plane", "-")
+        print(f"{ev.get('time', '')}  [{action:6s}] {plane:3s} {ev['method']:7s} {ev['host']}:{ev['port']}  rule={rule}")
+
+
+def print_explain(data):
+    print(f"Host:         {data.get('host')}:{data.get('port')}")
+    print(f"Mode:         {data.get('mode')}")
+    print(f"Action:       {data.get('action')}")
+    print(f"Matched Rule: {data.get('matched_rule')} (source: {data.get('source')})")
+
+
+def build_parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", dest="as_json", default=argparse.SUPPRESS, help="Print raw JSON output")
+
+    p = argparse.ArgumentParser(prog="superv-cli", description="Control SuperV on macOS from the terminal.")
+    p.add_argument("--host", default=DEFAULT_HOST, help="Control API host (default: 127.0.0.1)")
+    p.add_argument("--port", type=int, default=DEFAULT_PORT, help="Control API port (default: 18891)")
+    p.add_argument("--json", action="store_true", dest="as_json", default=False, help="Print raw JSON output")
+
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("status", parents=[common], help="Show tunnel status, active node, routing mode, and 50 MB memory gauge")
+    sub.add_parser("nodes", parents=[common], help="List available proxy nodes and latencies")
+    sub.add_parser("connect", parents=[common], help="Connect the VPN tunnel")
+    sub.add_parser("disconnect", parents=[common], help="Disconnect the VPN tunnel")
+
+    sw = sub.add_parser("switch", parents=[common], help="Switch active node by name or substring")
+    sw.add_argument("node", help="Node name or substring")
+
+    md = sub.add_parser("mode", parents=[common], help="Set routing mode (rule | global | direct)")
+    md.add_argument("mode", choices=["rule", "global", "direct"])
+
+    ex = sub.add_parser("explain", parents=[common], help="Explain which routing rule matches a domain or IP")
+    ex.add_argument("target_host", help="Domain or IPv4 address")
+    ex.add_argument("--port", type=int, default=443, dest="target_port", help="Target port (default: 443)")
+
+    tr = sub.add_parser("traffic", parents=[common], help="Show recent traffic inspector events")
+    tr.add_argument("--limit", type=int, default=30, help="Max events to return")
+    tr.add_argument("--filter", default="", help="Filter by host substring")
+
+    sub.add_parser("env", parents=[common], help="Print shell export commands for http_proxy / https_proxy / all_proxy")
+    sub.add_parser("probe", parents=[common], help="Run live in-tunnel connectivity probe")
+    sub.add_parser("test-latency", parents=[common], help="Run concurrent TCP latency tests across all nodes")
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    cmd = args.command
+
+    if cmd == "status":
+        code, data = request_api(args.host, args.port, "GET", "/status")
+    elif cmd == "nodes":
+        code, data = request_api(args.host, args.port, "GET", "/nodes")
+    elif cmd == "connect":
+        code, data = request_api(args.host, args.port, "POST", "/connect")
+    elif cmd == "disconnect":
+        code, data = request_api(args.host, args.port, "POST", "/disconnect")
+    elif cmd == "switch":
+        code, data = request_api(args.host, args.port, "POST", "/switch", {"node": args.node})
+    elif cmd == "mode":
+        code, data = request_api(args.host, args.port, "POST", "/mode", {"mode": args.mode})
+    elif cmd == "explain":
+        qs = urllib.parse.urlencode({"host": args.target_host, "port": args.target_port})
+        code, data = request_api(args.host, args.port, "GET", f"/explain?{qs}")
+    elif cmd == "traffic":
+        qs = urllib.parse.urlencode({"limit": args.limit, "host": args.filter})
+        code, data = request_api(args.host, args.port, "GET", f"/traffic?{qs}")
+    elif cmd == "env":
+        code, data = request_api(args.host, args.port, "GET", "/env")
+    elif cmd == "probe":
+        code, data = request_api(args.host, args.port, "POST", "/probe", timeout=30.0)
+    elif cmd == "test-latency":
+        code, data = request_api(args.host, args.port, "POST", "/test-latency", timeout=30.0)
+    else:
+        return 2
+
+    if args.as_json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0 if (code == 200 and data.get("ok", True)) else 1
+
+    if code != 200 or not data.get("ok", True):
+        print(f"Error: {data.get('error', 'request failed')}", file=sys.stderr)
+        return 1
+
+    if cmd == "status":
+        print_status(data)
+    elif cmd == "nodes":
+        print_nodes(data)
+    elif cmd == "traffic":
+        print_traffic(data)
+    elif cmd == "explain":
+        print_explain(data)
+    elif cmd == "env":
+        print(data.get("export", ""))
+    else:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

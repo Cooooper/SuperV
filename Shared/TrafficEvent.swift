@@ -10,6 +10,16 @@ struct TrafficEvent: Codable, Identifiable, Hashable {
     let bytesOut: Int
     let note: String?
     let duration: TimeInterval?
+    /// Matched routing rule description (e.g. "DOMAIN-SUFFIX,google.com,PROXY")
+    let rule: String?
+    /// Routing action taken: "PROXY" | "DIRECT" | "REJECT"
+    let action: String?
+    /// Traffic plane: "L3" | "L7" | "UDP"
+    let plane: String?
+    /// Upstream handshake / connect latency in milliseconds
+    let handshakeMs: Int?
+    /// Active outbound node name (when action == "PROXY")
+    let nodeName: String?
 
     init(
         id: UUID = UUID(),
@@ -20,7 +30,12 @@ struct TrafficEvent: Codable, Identifiable, Hashable {
         bytesIn: Int = 0,
         bytesOut: Int = 0,
         note: String? = nil,
-        duration: TimeInterval? = nil
+        duration: TimeInterval? = nil,
+        rule: String? = nil,
+        action: String? = nil,
+        plane: String? = nil,
+        handshakeMs: Int? = nil,
+        nodeName: String? = nil
     ) {
         self.id = id
         self.time = time
@@ -31,13 +46,54 @@ struct TrafficEvent: Codable, Identifiable, Hashable {
         self.bytesOut = bytesOut
         self.note = note
         self.duration = duration
+        self.rule = rule
+        self.action = action
+        self.plane = plane
+        self.handshakeMs = handshakeMs
+        self.nodeName = nodeName
     }
 
-    func completed(bytesIn: Int, bytesOut: Int) -> TrafficEvent {
+    func completed(bytesIn: Int, bytesOut: Int, handshakeMs: Int? = nil) -> TrafficEvent {
         TrafficEvent(
-            id: id, time: time, host: host, port: port, method: method,
-            bytesIn: bytesIn, bytesOut: bytesOut, note: note,
-            duration: max(0, Date().timeIntervalSince(time))
+            id: id,
+            time: time,
+            host: host,
+            port: port,
+            method: method,
+            bytesIn: bytesIn,
+            bytesOut: bytesOut,
+            note: note,
+            duration: max(0, Date().timeIntervalSince(time)),
+            rule: rule,
+            action: action,
+            plane: plane,
+            handshakeMs: handshakeMs ?? self.handshakeMs,
+            nodeName: nodeName
+        )
+    }
+
+    func resolved(
+        host: String? = nil,
+        rule: String? = nil,
+        action: String? = nil,
+        handshakeMs: Int? = nil,
+        nodeName: String? = nil
+    ) -> TrafficEvent {
+        TrafficEvent(
+            id: id,
+            time: time,
+            host: host ?? self.host,
+            port: port,
+            method: method,
+            bytesIn: bytesIn,
+            bytesOut: bytesOut,
+            note: note,
+            duration: duration,
+            rule: rule ?? self.rule,
+            action: action ?? self.action,
+            plane: plane,
+            handshakeMs: handshakeMs ?? self.handshakeMs,
+            nodeName: nodeName ?? self.nodeName
         )
     }
 }
@@ -48,6 +104,40 @@ struct TunnelTrafficMetrics: Codable {
     let uploadedBytes: Int
     let downloadedBytes: Int
     let connectionCount: Int
+    /// Current PacketTunnel physical memory footprint in MB (iOS Jetsam cap is 50 MB).
+    let memoryFootprintMB: Double?
+    /// Peak PacketTunnel physical memory footprint observed in this session (MB).
+    let peakMemoryMB: Double?
+    /// Currently open proxy stream count.
+    let activeStreams: Int?
+    /// Active routing mode ("rule" | "global" | "direct").
+    let routingMode: String?
+    /// Active entries in Fake-IP DNS LRU cache.
+    let fakeIPCount: Int?
+
+    init(
+        sessionID: UUID,
+        sampleTime: TimeInterval,
+        uploadedBytes: Int,
+        downloadedBytes: Int,
+        connectionCount: Int,
+        memoryFootprintMB: Double? = nil,
+        peakMemoryMB: Double? = nil,
+        activeStreams: Int? = nil,
+        routingMode: String? = nil,
+        fakeIPCount: Int? = nil
+    ) {
+        self.sessionID = sessionID
+        self.sampleTime = sampleTime
+        self.uploadedBytes = uploadedBytes
+        self.downloadedBytes = downloadedBytes
+        self.connectionCount = connectionCount
+        self.memoryFootprintMB = memoryFootprintMB
+        self.peakMemoryMB = peakMemoryMB
+        self.activeStreams = activeStreams
+        self.routingMode = routingMode
+        self.fakeIPCount = fakeIPCount
+    }
 }
 
 enum TrafficLogStore {

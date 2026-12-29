@@ -2,7 +2,7 @@ import Foundation
 
 enum ClashSubscriptionParser {
     /// Minimal Clash YAML parser for `proxies:` list.
-    /// Supports http / https(tls) / socks5 / ss (AEAD).
+    /// Supports http / https(tls) / socks5 / ss (AEAD + SS2022) / trojan / vless.
     static func parse(yaml text: String) throws -> [ProxyNode] {
         let lines = text.components(separatedBy: .newlines)
         var nodes: [ProxyNode] = []
@@ -26,6 +26,9 @@ enum ClashSubscriptionParser {
             let user = normalized(current["username"])
             let pass = normalized(current["password"])
             let skip = (current["skip-cert-verify"]?.lowercased() == "true")
+            let sni = normalized(current["sni"]) ?? normalized(current["servername"])
+            let uuid = normalized(current["uuid"])
+            let flow = normalized(current["flow"])
             let cipher = normalized(current["cipher"])
                 ?? normalized(current["encrypt-method"])
                 ?? normalized(current["method"])
@@ -40,7 +43,9 @@ enum ClashSubscriptionParser {
                         port: port,
                         username: user,
                         password: pass,
-                        skipCertVerify: skip
+                        skipCertVerify: skip,
+                        sni: sni,
+                        tls: mappedType == "https"
                     )
                 )
             case "ss", "shadowsocks":
@@ -68,6 +73,58 @@ enum ClashSubscriptionParser {
                         password: pass,
                         skipCertVerify: skip,
                         cipher: method
+                    )
+                )
+            case "trojan":
+                guard let pass else {
+                    current.removeAll()
+                    return
+                }
+                // Only plain TLS TCP Trojan is supported natively (skip ws/grpc transports cleanly).
+                let network = normalized(current["network"])?.lowercased()
+                if let network, network != "tcp" {
+                    current.removeAll()
+                    return
+                }
+                nodes.append(
+                    ProxyNode(
+                        name: cleanName(name, server: server, port: port),
+                        type: "trojan",
+                        server: server,
+                        port: port,
+                        password: pass,
+                        skipCertVerify: skip,
+                        sni: sni,
+                        tls: true
+                    )
+                )
+            case "vless":
+                guard let uuid else {
+                    current.removeAll()
+                    return
+                }
+                let network = normalized(current["network"])?.lowercased()
+                if let network, network != "tcp" {
+                    current.removeAll()
+                    return
+                }
+                // Skip Reality-only nodes that require X25519 reality-opts.
+                if normalized(current["public-key"]) != nil || normalized(current["short-id"]) != nil {
+                    current.removeAll()
+                    return
+                }
+                let useTLS = tls || current["tls"] == nil && port == 443
+                nodes.append(
+                    ProxyNode(
+                        name: cleanName(name, server: server, port: port),
+                        type: "vless",
+                        server: server,
+                        port: port,
+                        skipCertVerify: skip,
+                        sni: sni,
+                        uuid: uuid,
+                        flow: flow,
+                        tls: useTLS
                     )
                 )
             default:
@@ -98,7 +155,6 @@ enum ClashSubscriptionParser {
                     current = parseInlineMap(inline)
                     flush()
                 } else if trimmed.hasPrefix("- ") {
-                    // Supports "- name: x" and "- cipher: aes-256-gcm"
                     let rest = String(trimmed.dropFirst(2))
                     if let idx = rest.firstIndex(of: ":") {
                         let key = String(rest[..<idx]).trimmingCharacters(in: .whitespaces)

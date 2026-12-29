@@ -76,6 +76,14 @@ struct ProxyView: View {
                 }
             }
             .sheet(isPresented: $showSubscriptions) { subscriptionSheet }
+            .task {
+                while !Task.isCancelled {
+                    if vpn.status == .connected || vpn.status == .reasserting {
+                        _ = await vpn.readTrafficMetrics()
+                    }
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
         }
     }
 
@@ -101,10 +109,61 @@ struct ProxyView: View {
                 statusBadge(connected: vpn.status == .connected)
             }
 
+            Picker("路由模式", selection: Binding(
+                get: { vpn.routingMode },
+                set: { vpn.setRoutingMode($0) }
+            )) {
+                ForEach(RoutingMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
             ConnectControl(vpn: vpn)
+
+            if vpn.status == .connected, let memMB = vpn.latestMemoryMB {
+                memoryGauge(currentMB: memMB, peakMB: vpn.latestPeakMemoryMB, activeStreams: vpn.latestActiveStreams)
+            }
         }
         .padding(16)
         .supervPanel()
+    }
+
+    private func memoryGauge(currentMB: Double, peakMB: Double?, activeStreams: Int?) -> some View {
+        let limitMB = 50.0
+        let ratio = min(1.0, max(0.0, currentMB / limitMB))
+        let barColor: Color = currentMB < 30 ? SuperVTheme.success : (currentMB < 42 ? SuperVTheme.warning : SuperVTheme.danger)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("扩展内存水位")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SuperVTheme.secondary)
+                Spacer()
+                Text(String(format: "%.1f / 50 MB", currentMB))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(barColor)
+                if let peak = peakMB, peak > 0 {
+                    Text(String(format: "峰值 %.1f", peak))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(SuperVTheme.secondary)
+                }
+                if let streams = activeStreams {
+                    Text("· \(streams) 流")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(SuperVTheme.secondary)
+                }
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(SuperVTheme.fill)
+                    Capsule()
+                        .fill(barColor)
+                        .frame(width: max(4, geo.size.width * ratio))
+                }
+            }
+            .frame(height: 6)
+        }
+        .padding(.top, 2)
     }
 
     private func statusBadge(connected: Bool) -> some View {
@@ -174,20 +233,47 @@ struct ProxyView: View {
 
     private var nodeGrid: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("节点")
                     .font(.headline)
+                Text("\(visibleNodes.count)")
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(SuperVTheme.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(SuperVTheme.fill, in: Capsule())
                 Spacer()
                 #if os(macOS)
                 if !vpn.nodes.isEmpty {
                     TextField("搜索节点", text: $nodeQuery)
                         .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 180)
+                        .frame(maxWidth: 160)
                 }
                 #endif
-                Text("\(visibleNodes.count) 个")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(SuperVTheme.secondary)
+                if !vpn.nodes.isEmpty {
+                    Button {
+                        Task { await vpn.testAllNodesLatency() }
+                    } label: {
+                        if vpn.isTestingLatencies {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("测速", systemImage: "bolt")
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                    .supervAction()
+                    .disabled(vpn.isTestingLatencies)
+
+                    if vpn.nodeLatencies.values.contains(where: { $0 > 0 }) {
+                        Button {
+                            vpn.selectFastestNode()
+                        } label: {
+                            Label("选最快", systemImage: "hare")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .supervAction()
+                    }
+                }
             }
             .padding(.horizontal, 3)
             .accessibilityAddTraits(.isHeader)
@@ -222,37 +308,62 @@ struct ProxyView: View {
     private func nodeCard(_ node: ProxyNode) -> some View {
         let selected = node.id == vpn.selectedNodeID
         let display = NodeDisplayName(node.name)
+        let latency = vpn.nodeLatencies[node.id]
         let shape = RoundedRectangle(cornerRadius: 15)
         return Button {
             vpn.selectNode(node.id)
         } label: {
-            HStack(spacing: 6) {
-                if let regionCode = display.regionCode {
-                    Text(regionCode)
-                        .font(.caption2.monospaced().weight(.semibold))
-                        .foregroundStyle(SuperVTheme.secondary)
-                        .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    if let regionCode = display.regionCode {
+                        Text(regionCode)
+                            .font(.caption2.monospaced().weight(.semibold))
+                            .foregroundStyle(SuperVTheme.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    Text(display.title)
+                        .foregroundStyle(SuperVTheme.label)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(SuperVTheme.tint)
+                            .accessibilityHidden(true)
+                    }
                 }
-                Text(display.title)
-                    .foregroundStyle(SuperVTheme.label)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(SuperVTheme.tint)
-                        .accessibilityHidden(true)
+                HStack(spacing: 6) {
+                    Text(node.protocolBadge)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(SuperVTheme.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(SuperVTheme.fill, in: Capsule())
+                    Spacer(minLength: 0)
+                    if let ms = latency {
+                        Text(ms > 0 ? "\(ms) ms" : "超时")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(latencyColor(ms))
+                    }
                 }
             }
             .font(.subheadline)
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
             .background(selected ? SuperVTheme.tintWash : SuperVTheme.row, in: shape)
             .overlay { shape.strokeBorder(selected ? SuperVTheme.tintEdge : SuperVTheme.panelStroke) }
             .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func latencyColor(_ ms: Int) -> Color {
+        if ms <= 0 { return SuperVTheme.danger }
+        if ms < 120 { return SuperVTheme.success }
+        if ms < 300 { return SuperVTheme.warning }
+        return SuperVTheme.danger
     }
 
     private struct NodeDisplayName {

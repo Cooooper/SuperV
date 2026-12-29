@@ -5,7 +5,7 @@ import AppKit
 
 @main
 struct SuperVApp: App {
-    @StateObject private var vpn = VPNManager()
+    @ObservedObject private var vpn = VPNManager.shared
     #if os(macOS)
     @State private var section: MacSection? = .proxy
     #endif
@@ -15,7 +15,7 @@ struct SuperVApp: App {
         Window("SuperV", id: "main") {
             ContentView(vpn: vpn, section: $section)
         }
-        .defaultSize(width: 920, height: 680)
+        .defaultSize(width: 960, height: 700)
         .commands {
             CommandGroup(after: .sidebar) {
                 Button("代理") { section = .proxy }
@@ -59,8 +59,15 @@ private struct MacMenuBarContent: View {
 
     var body: some View {
         Text(statusHeader)
-        if !vpn.connectivityStatusText.isEmpty && vpn.status == .connected {
-            Text(vpn.connectivityStatusText)
+        if vpn.status == .connected {
+            if let mem = vpn.latestMemoryMB {
+                Text(String(format: "模式：%@ · 内存 %.1f / 50 MB", vpn.routingMode.displayName, mem))
+            } else {
+                Text("模式：\(vpn.routingMode.displayName)")
+            }
+            if !vpn.connectivityStatusText.isEmpty {
+                Text(vpn.connectivityStatusText)
+            }
         }
 
         Divider()
@@ -70,20 +77,43 @@ private struct MacMenuBarContent: View {
         }
         .disabled(vpn.isStarting || vpn.status == .disconnecting || (!vpn.isConnected && vpn.selectedNode == nil))
 
+        Menu("路由模式（\(vpn.routingMode.displayName)）") {
+            ForEach(RoutingMode.allCases) { mode in
+                Button {
+                    vpn.setRoutingMode(mode)
+                } label: {
+                    if mode == vpn.routingMode {
+                        Label(mode.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(mode.displayName)
+                    }
+                }
+            }
+        }
+
         if !vpn.nodes.isEmpty {
             Menu("切换节点") {
                 ForEach(vpn.nodes.prefix(40)) { node in
                     Button {
                         vpn.selectNode(node.id)
                     } label: {
+                        let label = menuNodeTitle(node)
                         if node.id == vpn.selectedNodeID {
-                            Label(node.name, systemImage: "checkmark")
+                            Label(label, systemImage: "checkmark")
                         } else {
-                            Text(node.name)
+                            Text(label)
                         }
                     }
                 }
             }
+
+            Button(vpn.isTestingLatencies ? "正在测速…" : "测速并选择最快节点") {
+                Task {
+                    await vpn.testAllNodesLatency()
+                    vpn.selectFastestNode()
+                }
+            }
+            .disabled(vpn.isTestingLatencies)
         }
 
         if vpn.status == .connected {
@@ -122,6 +152,13 @@ private struct MacMenuBarContent: View {
             return "\(vpn.statusText) · \(node.name)"
         }
         return vpn.statusText
+    }
+
+    private func menuNodeTitle(_ node: ProxyNode) -> String {
+        if let ms = vpn.nodeLatencies[node.id] {
+            return ms > 0 ? "\(node.name) (\(ms) ms)" : "\(node.name) (超时)"
+        }
+        return node.name
     }
 }
 #endif

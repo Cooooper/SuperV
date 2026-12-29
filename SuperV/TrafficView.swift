@@ -8,6 +8,8 @@ struct TrafficView: View {
     @State private var downloadRate = 0
     @State private var now = Date()
     @State private var samples: [TrafficSpeedSample] = []
+    @State private var explainInput = ""
+    @State private var showRuleTester = false
 
     #if os(macOS)
     @State private var selectedEventID: TrafficEvent.ID?
@@ -28,6 +30,7 @@ struct TrafficView: View {
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
+            .sheet(isPresented: $showRuleTester) { ruleTesterSheet }
     }
 
     private var content: some View {
@@ -37,17 +40,28 @@ struct TrafficView: View {
                 .padding(16)
             Divider()
             Table(vpn.filteredTraffic, selection: $selectedEventID) {
-                TableColumn("目标", value: \.host).width(min: 135, ideal: 220)
-                TableColumn("方式", value: \.method).width(min: 55, ideal: 75)
+                TableColumn("目标", value: \.host).width(min: 135, ideal: 210)
+                TableColumn("策略") { event in
+                    actionBadge(event.action)
+                }
+                .width(min: 62, ideal: 72)
+                TableColumn("命中规则") { event in
+                    Text(event.rule ?? "—")
+                        .font(.caption)
+                        .foregroundStyle(SuperVTheme.secondary)
+                        .lineLimit(1)
+                }
+                .width(min: 95, ideal: 150)
+                TableColumn("方式", value: \.method).width(min: 52, ideal: 68)
                 TableColumn("端口") { event in
                     Text(String(event.port)).monospacedDigit()
                 }
-                .width(52)
+                .width(50)
                 TableColumn("时间") { event in
                     Text(event.time, format: .dateTime.hour().minute().second())
                         .monospacedDigit()
                 }
-                .width(min: 74, ideal: 90)
+                .width(min: 70, ideal: 86)
             }
             .overlay {
                 if vpn.filteredTraffic.isEmpty {
@@ -59,9 +73,14 @@ struct TrafficView: View {
         }
         .background(SuperVTheme.page)
         .navigationTitle("流量")
-        .searchable(text: $vpn.trafficQuery, prompt: "搜索主机、方式或端口")
+        .searchable(text: $vpn.trafficQuery, prompt: "搜索主机、规则、动作或端口")
         .toolbar {
             ToolbarItemGroup {
+                Button {
+                    showRuleTester = true
+                } label: {
+                    Label("规则测试", systemImage: "magnifyingglass.circle")
+                }
                 Button {
                     vpn.refreshTraffic()
                 } label: {
@@ -86,8 +105,8 @@ struct TrafficView: View {
         }
         .inspector(isPresented: $showsDetail) {
             if let event = vpn.traffic.first(where: { $0.id == selectedEventID }) {
-                TrafficDetailView(event: event)
-                    .inspectorColumnWidth(min: 220, ideal: 255, max: 340)
+                TrafficDetailView(event: event, vpn: vpn)
+                    .inspectorColumnWidth(min: 235, ideal: 270, max: 350)
             }
         }
         .alert("清空全部流量记录？", isPresented: $confirmsClear) {
@@ -111,9 +130,14 @@ struct TrafficView: View {
                         .onChange(of: vpn.trafficInterceptEnabled) { _, _ in
                             vpn.applySettings()
                         }
-                    TextField("搜索主机 / 方法 / 端口", text: $vpn.trafficQuery)
+                    TextField("搜索主机 / 规则 / 策略 / 端口", text: $vpn.trafficQuery)
                         .supervNeverAutocapitalize()
                         .autocorrectionDisabled()
+                    Button {
+                        showRuleTester = true
+                    } label: {
+                        Label("规则命中测试器", systemImage: "magnifyingglass.circle")
+                    }
                 }
 
                 Section {
@@ -131,11 +155,17 @@ struct TrafficView: View {
                                         .background(SuperVTheme.tintWash, in: RoundedRectangle(cornerRadius: 8))
                                         .accessibilityHidden(true)
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(event.host)
-                                            .foregroundStyle(SuperVTheme.label)
-                                        Text("\(event.method) · \(String(event.port)) · \(event.time.formatted(date: .omitted, time: .shortened))")
+                                        HStack(spacing: 6) {
+                                            Text(event.host)
+                                                .foregroundStyle(SuperVTheme.label)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 4)
+                                            actionBadge(event.action)
+                                        }
+                                        Text("\(event.method) · \(String(event.port))\(event.rule.map { " · \($0)" } ?? "") · \(event.time.formatted(date: .omitted, time: .shortened))")
                                             .font(.footnote)
                                             .foregroundStyle(SuperVTheme.secondary)
+                                            .lineLimit(1)
                                     }
                                 }
                                 .padding(.vertical, 2)
@@ -159,7 +189,7 @@ struct TrafficView: View {
             }
             .supervGroupedListStyle()
             .navigationDestination(for: TrafficEvent.self) { event in
-                TrafficDetailView(event: vpn.traffic.first(where: { $0.id == event.id }) ?? event)
+                TrafficDetailView(event: vpn.traffic.first(where: { $0.id == event.id }) ?? event, vpn: vpn)
             }
             .navigationTitle("流量")
             .supervLargeNavigationTitle()
@@ -172,9 +202,25 @@ struct TrafficView: View {
                     }
                 }
             }
-
         }
         #endif
+    }
+
+    private func actionBadge(_ action: String?) -> some View {
+        let value = action ?? "PROXY"
+        let color: Color = {
+            switch value.uppercased() {
+            case "DIRECT": return SuperVTheme.success
+            case "REJECT": return SuperVTheme.danger
+            default: return SuperVTheme.tint
+            }
+        }()
+        return Text(value)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.14), in: Capsule())
     }
 
     private var trafficSummary: some View {
@@ -216,9 +262,82 @@ struct TrafficView: View {
                 Spacer(minLength: 8)
                 metric("连接请求", value: metrics.map { $0.connectionCount.formatted() } ?? "—", alignment: .trailing)
             }
+
+            if let memMB = metrics?.memoryFootprintMB {
+                let peak = metrics?.peakMemoryMB ?? memMB
+                let ratio = min(1.0, max(0.0, memMB / 50.0))
+                let barColor: Color = memMB < 30 ? SuperVTheme.success : (memMB < 42 ? SuperVTheme.warning : SuperVTheme.danger)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("PacketTunnel 内存水位（50 MB Jetsam 红线）")
+                            .font(.caption)
+                            .foregroundStyle(SuperVTheme.secondary)
+                        Spacer()
+                        Text(String(format: "%.1f MB · 峰值 %.1f MB", memMB, peak))
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(barColor)
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(SuperVTheme.fill)
+                            Capsule()
+                                .fill(barColor)
+                                .frame(width: max(4, geo.size.width * ratio))
+                        }
+                    }
+                    .frame(height: 6)
+                }
+            }
         }
         .padding(15)
         .supervPanel()
+    }
+
+    private var ruleTesterSheet: some View {
+        NavigationStack {
+            Form {
+                Section("输入域名或 IP") {
+                    TextField("例如 api.openai.com 或 192.168.1.1", text: $explainInput)
+                        .supervNeverAutocapitalize()
+                        .autocorrectionDisabled()
+                }
+                let trimmed = explainInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    let decision = vpn.explainRule(host: trimmed)
+                    Section("命中结果") {
+                        LabeledContent("当前模式", value: decision.mode.displayName)
+                        LabeledContent("执行动作") {
+                            actionBadge(decision.action.rawValue)
+                        }
+                        LabeledContent("命中规则") {
+                            Text(decision.matchedRule).font(.footnote.monospaced())
+                        }
+                        LabeledContent("规则来源", value: decision.source)
+                    }
+                    Section("快速覆写") {
+                        HStack {
+                            Button("强制直连") { vpn.appendCustomRule(host: trimmed, action: .direct) }
+                            Spacer()
+                            Button("强制代理") { vpn.appendCustomRule(host: trimmed, action: .proxy) }
+                            Spacer()
+                            Button("强制拒绝", role: .destructive) { vpn.appendCustomRule(host: trimmed, action: .reject) }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("规则命中测试器")
+            .supervInlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showRuleTester = false }
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium])
+        #else
+        .frame(minWidth: 460, minHeight: 300)
+        #endif
     }
 
     private func speedChart(endingAt sampleTime: TimeInterval) -> some View {
@@ -306,18 +425,36 @@ private struct TrafficSpeedSample: Identifiable {
 
 private struct TrafficDetailView: View {
     let event: TrafficEvent
+    @ObservedObject var vpn: VPNManager
 
     var body: some View {
         List {
-            Section {
+            Section("连接信息") {
                 LabeledContent("目标") {
                     Text(event.host).textSelection(.enabled)
                 }
                 LabeledContent("端口", value: String(event.port))
                 LabeledContent("连接方式", value: event.method)
+                if let plane = event.plane {
+                    LabeledContent("数据面", value: plane)
+                }
+                if let action = event.action {
+                    LabeledContent("策略动作", value: action)
+                }
+                if let rule = event.rule {
+                    LabeledContent("命中规则") {
+                        Text(rule).font(.footnote.monospaced()).textSelection(.enabled)
+                    }
+                }
+                if let nodeName = event.nodeName {
+                    LabeledContent("出口节点", value: nodeName)
+                }
+                if let hs = event.handshakeMs {
+                    LabeledContent("握手耗时", value: "\(hs) ms")
+                }
                 LabeledContent("开始时间", value: event.time.formatted(date: .abbreviated, time: .standard))
             }
-            Section {
+            Section("用量") {
                 if let duration = event.duration {
                     LabeledContent("上传", value: byteCount(event.bytesOut))
                     LabeledContent("下载", value: byteCount(event.bytesIn))
@@ -329,8 +466,17 @@ private struct TrafficDetailView: View {
                     Text("暂无字节统计")
                         .foregroundStyle(SuperVTheme.secondary)
                 }
-            } header: {
-                Text("用量")
+            }
+            Section("一键覆写规则") {
+                Button("加入直连规则（DIRECT）") {
+                    vpn.appendCustomRule(host: event.host, action: .direct)
+                }
+                Button("加入代理规则（PROXY）") {
+                    vpn.appendCustomRule(host: event.host, action: .proxy)
+                }
+                Button("加入拒绝规则（REJECT）", role: .destructive) {
+                    vpn.appendCustomRule(host: event.host, action: .reject)
+                }
             }
         }
         .supervGroupedListStyle()

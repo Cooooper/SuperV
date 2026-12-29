@@ -1,52 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="390" viewBox="0 0 960 390" role="img" aria-label="SuperV Dual-Plane PacketTunnel Data Path Architecture">
-  <rect width="960" height="390" rx="14" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
-  <text x="480" y="38" text-anchor="middle" fill="#F8FAFC" font-family="Inter, -apple-system, sans-serif" font-size="19" font-weight="700">SuperV PacketTunnel Data Path (iOS &amp; macOS)</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" role="img" aria-label="SuperV v0.4.0 Dual-Plane & Control-Plane Architecture">
+  <rect width="960" height="430" rx="14" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
+  <text x="480" y="36" text-anchor="middle" fill="#F8FAFC" font-family="Inter, -apple-system, sans-serif" font-size="19" font-weight="700">SuperV v0.4.0 Data Path &amp; Developer Control Plane</text>
 
   <!-- L7 Row -->
-  <rect x="34" y="68" width="892" height="122" rx="12" fill="#0F1B2D" stroke="#1E3A5F"/>
-  <text x="54" y="94" fill="#38BDF8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="700">L7 · System HTTP Proxy Plane (Safari, WebKit, Proxy-Aware Apps)</text>
+  <rect x="34" y="60" width="892" height="106" rx="12" fill="#0F1B2D" stroke="#1E3A5F"/>
+  <text x="54" y="84" fill="#38BDF8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5" font-weight="700">L7 · Local HTTP Proxy (127.0.0.1:18888) + RuleEngine</text>
 
-  <rect x="54" y="112" width="190" height="58" rx="9" fill="#16223A" stroke="#38BDF8" stroke-opacity="0.5"/>
-  <text x="149" y="138" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12.5" font-weight="600">App HTTP(S)</text>
-  <text x="149" y="157" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', monospace" font-size="11">CONNECT / GET</text>
+  <rect x="54" y="98" width="180" height="52" rx="9" fill="#16223A" stroke="#38BDF8" stroke-opacity="0.5"/>
+  <text x="144" y="121" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600">Browsers / CLI</text>
+  <text x="144" y="139" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', monospace" font-size="10.5">CONNECT / HTTP</text>
 
-  <text x="266" y="146" fill="#38BDF8" font-size="22" font-weight="700">→</text>
+  <text x="249" y="129" fill="#38BDF8" font-size="20" font-weight="700">→</text>
 
-  <rect x="294" y="112" width="230" height="58" rx="9" fill="#16223A" stroke="#38BDF8" stroke-opacity="0.5"/>
-  <text x="409" y="138" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12.5" font-weight="600">LocalHTTPProxy</text>
-  <text x="409" y="157" text-anchor="middle" fill="#7DD3FC" font-family="'JetBrains Mono', monospace" font-size="11">127.0.0.1:18888</text>
+  <rect x="274" y="98" width="220" height="52" rx="9" fill="#16223A" stroke="#38BDF8" stroke-opacity="0.5"/>
+  <text x="384" y="121" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600">LocalHTTPProxy</text>
+  <text x="384" y="139" text-anchor="middle" fill="#7DD3FC" font-family="'JetBrains Mono', monospace" font-size="10.5">Rule Match · DIRECT/PROXY/REJECT</text>
 
-  <text x="546" y="146" fill="#38BDF8" font-size="22" font-weight="700">→</text>
+  <text x="509" y="129" fill="#38BDF8" font-size="20" font-weight="700">→</text>
 
-  <rect x="574" y="112" width="330" height="58" rx="9" fill="#1A1D3D" stroke="#818CF8" stroke-opacity="0.6"/>
-  <text x="739" y="138" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12.5" font-weight="600">UpstreamBridge (Pure Swift)</text>
-  <text x="739" y="157" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', monospace" font-size="11">SS2022 · AEAD · HTTP/S · SOCKS5</text>
+  <rect x="534" y="98" width="370" height="52" rx="9" fill="#1A1D3D" stroke="#818CF8" stroke-opacity="0.6"/>
+  <text x="719" y="121" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600">Pure-Swift Outbound Engine</text>
+  <text x="719" y="139" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', monospace" font-size="10.5">SS2022 · AEAD · Trojan · VLESS · HTTP/S · SOCKS5</text>
 
   <!-- L3 Row -->
-  <rect x="34" y="210" width="892" height="148" rx="12" fill="#0B2220" stroke="#14532D"/>
-  <text x="54" y="236" fill="#34D399" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="700">L3 · Full TUN Plane (WeChat, Games, Raw TCP Apps Ignoring System Proxy)</text>
+  <rect x="34" y="182" width="892" height="122" rx="12" fill="#0B2220" stroke="#14532D"/>
+  <text x="54" y="206" fill="#34D399" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5" font-weight="700">L3 · Full TUN Plane (utun → hev-socks5-tunnel → BSD SOCKS5 + UDP + SNI Sniffer + Fake-IP)</text>
 
-  <rect x="54" y="254" width="146" height="58" rx="9" fill="#0F2C27" stroke="#34D399" stroke-opacity="0.5"/>
-  <text x="127" y="280" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12.5" font-weight="600">utun IP</text>
-  <text x="127" y="299" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', monospace" font-size="11">PacketFlow</text>
+  <rect x="54" y="222" width="138" height="52" rx="9" fill="#0F2C27" stroke="#34D399" stroke-opacity="0.5"/>
+  <text x="123" y="245" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600">utun / Flow</text>
+  <text x="123" y="263" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', monospace" font-size="10.5">All TCP / UDP</text>
 
-  <text x="214" y="288" fill="#34D399" font-size="20" font-weight="700">→</text>
+  <text x="204" y="253" fill="#34D399" font-size="19" font-weight="700">→</text>
 
-  <rect x="238" y="254" width="194" height="58" rx="9" fill="#0F2C27" stroke="#34D399" stroke-opacity="0.5"/>
-  <text x="335" y="280" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12.5" font-weight="600">hev-socks5-tunnel</text>
-  <text x="335" y="299" text-anchor="middle" fill="#6EE7B7" font-family="'JetBrains Mono', monospace" font-size="11">Tun2SocksKit (C/lwIP)</text>
+  <rect x="226" y="222" width="184" height="52" rx="9" fill="#0F2C27" stroke="#34D399" stroke-opacity="0.5"/>
+  <text x="318" y="245" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600">hev-socks5-tunnel</text>
+  <text x="318" y="263" text-anchor="middle" fill="#6EE7B7" font-family="'JetBrains Mono', monospace" font-size="10.5">127.0.0.1:18889</text>
 
-  <text x="446" y="288" fill="#34D399" font-size="20" font-weight="700">→</text>
+  <text x="422" y="253" fill="#34D399" font-size="19" font-weight="700">→</text>
 
-  <rect x="470" y="254" width="214" height="58" rx="9" fill="#0F2C27" stroke="#34D399" stroke-opacity="0.5"/>
-  <text x="577" y="280" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12.5" font-weight="600">LocalSOCKS5Server</text>
-  <text x="577" y="299" text-anchor="middle" fill="#6EE7B7" font-family="'JetBrains Mono', monospace" font-size="11">BSD · 127.0.0.1:18889</text>
+  <rect x="444" y="222" width="224" height="52" rx="9" fill="#0F2C27" stroke="#34D399" stroke-opacity="0.5"/>
+  <text x="556" y="245" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600">SNI + Fake-IP + Rules</text>
+  <text x="556" y="263" text-anchor="middle" fill="#6EE7B7" font-family="'JetBrains Mono', monospace" font-size="10.5">198.18.0.0/15 · TLS/HTTP Host</text>
 
-  <text x="698" y="288" fill="#34D399" font-size="20" font-weight="700">→</text>
+  <text x="680" y="253" fill="#34D399" font-size="19" font-weight="700">→</text>
 
-  <rect x="722" y="254" width="182" height="58" rx="9" fill="#1A1D3D" stroke="#818CF8" stroke-opacity="0.6"/>
-  <text x="813" y="280" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12.5" font-weight="600">Upstream Node</text>
-  <text x="813" y="299" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', monospace" font-size="11">/32 Route Excluded</text>
+  <rect x="702" y="222" width="202" height="52" rx="9" fill="#1A1D3D" stroke="#818CF8" stroke-opacity="0.6"/>
+  <text x="803" y="245" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600">DIRECT or Upstream</text>
+  <text x="803" y="263" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', monospace" font-size="10.5">/32 Route Excluded</text>
 
-  <text x="54" y="340" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">• Upstream node IP is excluded via /32 route to prevent tunnel loops  ·  DNS-over-HTTPS inside tunnel  ·  Memory-safe under 50 MB</text>
+  <!-- Control Plane Row -->
+  <rect x="34" y="320" width="892" height="86" rx="12" fill="#16142A" stroke="#4338CA" stroke-opacity="0.6"/>
+  <text x="54" y="344" fill="#A5B4FC" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5" font-weight="700">Control Plane · Apple Ecosystem + Developer Automation (macOS Loopback 127.0.0.1:18891)</text>
+  <text x="54" y="372" fill="#E2E8F0" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">• Live 50 MB Memory Gauge &amp; Rule Explainer   • App Intents / Siri Shortcuts / iCloud Sync   • superv-cli &amp; superv-mcp.py (Claude Code / Codex)</text>
+  <text x="54" y="393" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11">• Strictly bound to 127.0.0.1 · Zero external port exposure · Zero pip dependencies (Python stdlib)</text>
 </svg>

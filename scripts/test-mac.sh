@@ -17,7 +17,7 @@ xcrun swiftc -swift-version 5 -D SUPERV_PROXY_TEST -o "$runner" \
     "$hev/libhev-socks5-tunnel.a" \
     Vendor/Tun2SocksKit/Sources/Tun2SocksKit/Tunnel.swift \
     Tests/*.swift Shared/*.swift \
-    PacketTunnel/{LocalHTTPProxy,LocalSOCKS5Server,TunnelProbe,UpstreamBridge,PosixTCP,ShadowsocksAEAD,Shadowsocks2022,Blake3,PacketFlowHevBridge,TunnelForwardingConfiguration}.swift
+    PacketTunnel/{LocalHTTPProxy,LocalSOCKS5Server,TunnelProbe,UpstreamBridge,PosixTCP,ShadowsocksAEAD,Shadowsocks2022,Blake3,PacketFlowHevBridge,TunnelForwardingConfiguration,SNISniffer,Trojan,VLESS,FakeIPDNS,UDPRelay}.swift
 
 if [[ -n "${SUPERV_MAC_TEAM:-}" ]]; then
     identities="$(security find-identity -v -p codesigning | awk -v team="$SUPERV_MAC_TEAM" '

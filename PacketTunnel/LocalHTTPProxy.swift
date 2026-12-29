@@ -13,13 +13,23 @@ final class LocalHTTPProxy {
     private var upstream: ProxyNode
     /// Prefer resolved IPv4 for dialing so Happy-Eyeballs/IPv6 cannot blackhole into utun.
     private var dialHost: String
+    private let ruleEngine: RuleEngine?
+    private let fakeIPPool: FakeIPPool?
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "dev.superv.app.proxy")
 
-    init(port: UInt16, upstream: ProxyNode, dialHost: String? = nil) {
+    init(
+        port: UInt16,
+        upstream: ProxyNode,
+        dialHost: String? = nil,
+        ruleEngine: RuleEngine? = nil,
+        fakeIPPool: FakeIPPool? = nil
+    ) {
         self.port = port
         self.upstream = upstream
         self.dialHost = dialHost ?? upstream.server
+        self.ruleEngine = ruleEngine
+        self.fakeIPPool = fakeIPPool
     }
 
     func replaceUpstream(_ node: ProxyNode, dialHost: String? = nil) {
@@ -203,6 +213,8 @@ final class LocalHTTPProxy {
         let method = parts[0].uppercased()
         let target = parts[1]
 
+        let isInternalRelay = lines.contains { $0.lowercased().hasPrefix("x-superv-internal:") }
+
         if method == "CONNECT" {
             // CONNECT host:port
             guard let separator = target.lastIndex(of: ":"),
@@ -210,20 +222,67 @@ final class LocalHTTPProxy {
                 client.cancel()
                 return
             }
-            let host = target[..<separator].trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-            NSLog("SuperV CONNECT %@:%d via %@:%d", host, port, upstream.server, upstream.port)
-            AppGroup.defaults.set("CONNECT \(host):\(port)", forKey: AppGroup.Key.lastTunnelDiag)
+            let rawHost = target[..<separator].trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            let host = fakeIPPool?.lookupDomain(forIP: rawHost) ?? rawHost
+            let decision = isInternalRelay ? nil : ruleEngine?.evaluate(host: host, port: Int(port), ip: rawHost == host ? nil : rawHost)
+            let actionStr = decision?.action.rawValue ?? "PROXY"
+            let ruleStr = decision?.matchedRule
+            NSLog("SuperV CONNECT %@:%d [%@] via %@:%d", host, port, actionStr, upstream.server, upstream.port)
+            AppGroup.defaults.set("CONNECT \(host):\(port) [\(actionStr)]", forKey: AppGroup.Key.lastTunnelDiag)
             AppGroup.defaults.synchronize()
-            TrafficLogStore.append(TrafficEvent(host: host, port: Int(port), method: "CONNECT"))
+            if !isInternalRelay {
+                TrafficLogStore.append(
+                    TrafficEvent(
+                        host: host,
+                        port: Int(port),
+                        method: "CONNECT",
+                        rule: ruleStr,
+                        action: actionStr,
+                        plane: "L7",
+                        nodeName: actionStr == "PROXY" ? upstream.name : nil
+                    )
+                )
+            }
+            if decision?.action == .reject {
+                let forbidden = Data("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                client.send(content: forbidden, completion: .contentProcessed { _ in client.cancel() })
+                return
+            }
+            if decision?.action == .direct {
+                directConnect(host: host, port: Int(port), client: client, leftover: leftover, isConnect: true, firstRequest: nil)
+                return
+            }
             connectUpstream(host: host, port: Int(port), client: client, leftover: leftover, isConnect: true, firstRequest: nil)
         } else {
             // absolute-form HTTP request
-            guard let url = URL(string: target), let host = url.host else {
+            guard let url = URL(string: target), let rawHost = url.host else {
                 // relative — not supported in MVP
                 client.cancel(); return
             }
+            let host = fakeIPPool?.lookupDomain(forIP: rawHost) ?? rawHost
             let port = url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
-            TrafficLogStore.append(TrafficEvent(host: host, port: port, method: method))
+            let decision = ruleEngine?.evaluate(host: host, port: port, ip: rawHost == host ? nil : rawHost)
+            let actionStr = decision?.action.rawValue ?? "PROXY"
+            TrafficLogStore.append(
+                TrafficEvent(
+                    host: host,
+                    port: port,
+                    method: method,
+                    rule: decision?.matchedRule,
+                    action: actionStr,
+                    plane: "L7",
+                    nodeName: actionStr == "PROXY" ? upstream.name : nil
+                )
+            )
+            if decision?.action == .reject {
+                let forbidden = Data("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                client.send(content: forbidden, completion: .contentProcessed { _ in client.cancel() })
+                return
+            }
+            if decision?.action == .direct {
+                directConnect(host: host, port: port, client: client, leftover: leftover, isConnect: false, firstRequest: headerText.data(using: .utf8))
+                return
+            }
             connectUpstream(host: host, port: port, client: client, leftover: leftover, isConnect: false, firstRequest: headerText.data(using: .utf8))
         }
     }
@@ -247,9 +306,196 @@ final class LocalHTTPProxy {
             } else {
                 ssConnect(host: host, port: port, client: client, leftover: leftover, isConnect: isConnect, firstRequest: firstRequest)
             }
+        case "trojan":
+            trojanConnect(host: host, port: port, client: client, leftover: leftover, isConnect: isConnect, firstRequest: firstRequest)
+        case "vless":
+            vlessConnect(host: host, port: port, client: client, leftover: leftover, isConnect: isConnect, firstRequest: firstRequest)
         default:
             client.cancel()
         }
+    }
+
+    // MARK: - Direct outbound (RuleAction.direct)
+
+    private func directConnect(
+        host: String,
+        port: Int,
+        client: NWConnection,
+        leftover: Data,
+        isConnect: Bool,
+        firstRequest: Data?
+    ) {
+        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else {
+            client.cancel(); return
+        }
+        let remote = NWConnection(to: NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: nwPort), using: .tcp)
+        remote.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                if isConnect {
+                    let okResp = Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)
+                    client.send(content: okResp, completion: .contentProcessed { err in
+                        guard err == nil else { client.cancel(); remote.cancel(); return }
+                        if !leftover.isEmpty {
+                            remote.send(content: leftover, completion: .contentProcessed { _ in })
+                        }
+                        self.pipe(client, remote)
+                    })
+                } else {
+                    var payload = firstRequest ?? Data()
+                    payload.append(leftover)
+                    remote.send(content: payload, completion: .contentProcessed { err in
+                        guard err == nil else { client.cancel(); remote.cancel(); return }
+                        self.pipe(client, remote)
+                    })
+                }
+            case .failed:
+                client.cancel(); remote.cancel()
+            default:
+                break
+            }
+        }
+        remote.start(queue: queue)
+    }
+
+    // MARK: - Trojan upstream (TLS + SHA224 header)
+
+    private func trojanConnect(
+        host: String,
+        port: Int,
+        client: NWConnection,
+        leftover: Data,
+        isConnect: Bool,
+        firstRequest: Data?
+    ) {
+        guard let password = upstream.password, !password.isEmpty else {
+            client.cancel(); return
+        }
+        let params = TrojanProtocol.tlsParameters(
+            sni: upstream.effectiveSNI,
+            skipCertVerify: upstream.skipCertVerify,
+            queue: queue
+        )
+        let remote = NWConnection(to: upstreamEndpoint(), using: params)
+        remote.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                var initial = Data()
+                if let firstRequest { initial.append(firstRequest) }
+                initial.append(leftover)
+                let frame = TrojanProtocol.encodeRequest(
+                    password: password,
+                    host: host,
+                    port: port,
+                    initialPayload: initial
+                )
+                remote.send(content: frame, completion: .contentProcessed { err in
+                    guard err == nil else { client.cancel(); remote.cancel(); return }
+                    if isConnect {
+                        let okResp = Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)
+                        client.send(content: okResp, completion: .contentProcessed { sendErr in
+                            guard sendErr == nil else { client.cancel(); remote.cancel(); return }
+                            self.pipe(client, remote)
+                        })
+                    } else {
+                        self.pipe(client, remote)
+                    }
+                })
+            case .failed:
+                client.cancel(); remote.cancel()
+            default:
+                break
+            }
+        }
+        remote.start(queue: queue)
+    }
+
+    // MARK: - VLESS upstream (v0 over TLS or TCP)
+
+    private func vlessConnect(
+        host: String,
+        port: Int,
+        client: NWConnection,
+        leftover: Data,
+        isConnect: Bool,
+        firstRequest: Data?
+    ) {
+        guard let uuid = upstream.uuid, !uuid.isEmpty else {
+            client.cancel(); return
+        }
+        let params = VLESSProtocol.transportParameters(node: upstream, queue: queue)
+        let remote = NWConnection(to: upstreamEndpoint(), using: params)
+        let reader = VLESSProtocol.ResponseReader()
+
+        remote.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                var initial = Data()
+                if let firstRequest { initial.append(firstRequest) }
+                initial.append(leftover)
+                guard let frame = try? VLESSProtocol.encodeRequest(
+                    uuid: uuid,
+                    host: host,
+                    port: port,
+                    initialPayload: initial
+                ) else {
+                    client.cancel(); remote.cancel(); return
+                }
+                remote.send(content: frame, completion: .contentProcessed { err in
+                    guard err == nil else { client.cancel(); remote.cancel(); return }
+                    if isConnect {
+                        let okResp = Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)
+                        client.send(content: okResp, completion: .contentProcessed { sendErr in
+                            guard sendErr == nil else { client.cancel(); remote.cancel(); return }
+                            self.pipeVLESS(client: client, remote: remote, reader: reader)
+                        })
+                    } else {
+                        self.pipeVLESS(client: client, remote: remote, reader: reader)
+                    }
+                })
+            case .failed:
+                client.cancel(); remote.cancel()
+            default:
+                break
+            }
+        }
+        remote.start(queue: queue)
+    }
+
+    private func pipeVLESS(client: NWConnection, remote: NWConnection, reader: VLESSProtocol.ResponseReader) {
+        pump(from: client, to: remote)
+        func pumpDown() {
+            remote.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
+                if let data, !data.isEmpty {
+                    do {
+                        let plain = try reader.feed(data)
+                        if !plain.isEmpty {
+                            client.send(content: plain, completion: .contentProcessed { err in
+                                if err != nil || isComplete {
+                                    client.cancel(); remote.cancel()
+                                } else {
+                                    pumpDown()
+                                }
+                            })
+                        } else if isComplete {
+                            client.cancel(); remote.cancel()
+                        } else {
+                            pumpDown()
+                        }
+                    } catch {
+                        client.cancel(); remote.cancel()
+                    }
+                } else if isComplete || error != nil {
+                    client.cancel(); remote.cancel()
+                } else {
+                    pumpDown()
+                }
+            }
+        }
+        pumpDown()
     }
 
     // MARK: - Shadowsocks 2022 upstream (NWConnection, prefer cellular)

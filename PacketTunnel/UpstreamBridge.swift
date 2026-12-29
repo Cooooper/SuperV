@@ -12,12 +12,23 @@ final class UpstreamBridge {
     private(set) var dialHost: String
     private let queue: DispatchQueue
     private let localHTTPPort: UInt16
+    let ruleEngine: RuleEngine?
+    let fakeIPPool: FakeIPPool?
 
-    init(node: ProxyNode, dialHost: String?, queue: DispatchQueue, localHTTPPort: UInt16) {
+    init(
+        node: ProxyNode,
+        dialHost: String?,
+        queue: DispatchQueue,
+        localHTTPPort: UInt16,
+        ruleEngine: RuleEngine? = nil,
+        fakeIPPool: FakeIPPool? = nil
+    ) {
         self.node = node
         self.dialHost = dialHost ?? node.server
         self.queue = queue
         self.localHTTPPort = localHTTPPort
+        self.ruleEngine = ruleEngine
+        self.fakeIPPool = fakeIPPool
     }
 
     func replaceUpstream(_ node: ProxyNode, dialHost: String?) {
@@ -41,21 +52,123 @@ final class UpstreamBridge {
             socks5(client: client, host: host, port: port, seed: seed)
         case "http", "https":
             httpProxy(client: client, host: host, port: port, seed: seed)
+        case "trojan":
+            trojan(client: client, host: host, port: port, seed: seed)
+        case "vless":
+            vless(client: client, host: host, port: port, seed: seed)
         default:
             client.cancel()
         }
     }
 
     /// SOCKS path from hev: client is a connected BSD socket (ownership transferred).
+    /// Supports Fake-IP reverse lookup, passive TLS SNI / HTTP Host sniffing, and split routing (PROXY / DIRECT / REJECT).
     func startStream(clientFD: Int32, host: String, port: Int, seed: Data, event: TrafficEvent?) {
+        let fakeResolved = fakeIPPool?.lookupDomain(forIP: host)
+        let isRawIP = (fakeResolved == nil) && (RuleEngine.parseIPv4(host) != nil)
+
+        // When ruleEngine is active and the destination is a raw IP (typical L3 TUN flow),
+        // peek the first packet to recover TLS SNI / HTTP Host before evaluating domain rules.
+        if ruleEngine != nil, isRawIP {
+            let fl = fcntl(clientFD, F_GETFL, 0)
+            _ = fcntl(clientFD, F_SETFL, fl | O_NONBLOCK)
+            let collector = FirstPayloadCollector(
+                clientFD: clientFD, seed: seed, queue: queue, timeoutSeconds: 1.5
+            ) { [weak self] initialPayload in
+                guard let self else { Darwin.close(clientFD); return }
+                let sniffed = SNISniffer.extractHost(from: initialPayload)
+                let effectiveHost = sniffed ?? host
+                self.dispatchFDWithRules(
+                    clientFD: clientFD,
+                    effectiveHost: effectiveHost,
+                    rawIP: host,
+                    port: port,
+                    seed: initialPayload,
+                    event: event
+                )
+            }
+            collector.start()
+            return
+        }
+
+        let effectiveHost = fakeResolved ?? host
+        dispatchFDWithRules(
+            clientFD: clientFD,
+            effectiveHost: effectiveHost,
+            rawIP: fakeResolved != nil ? nil : (RuleEngine.parseIPv4(host) != nil ? host : nil),
+            port: port,
+            seed: seed,
+            event: event
+        )
+    }
+
+    private func dispatchFDWithRules(
+        clientFD: Int32,
+        effectiveHost: String,
+        rawIP: String?,
+        port: Int,
+        seed: Data,
+        event: TrafficEvent?
+    ) {
+        let decision = ruleEngine?.evaluate(host: effectiveHost, port: port, ip: rawIP)
+        let enrichedEvent = event?.resolved(
+            host: effectiveHost,
+            rule: decision?.matchedRule,
+            action: decision?.action.rawValue ?? "PROXY",
+            nodeName: (decision?.action ?? .proxy) == .proxy ? node.name : nil
+        )
+        if let enrichedEvent, decision != nil || effectiveHost != event?.host {
+            TrafficLogStore.append(enrichedEvent)
+        }
+
+        if decision?.action == .reject {
+            Darwin.close(clientFD)
+            return
+        }
+        if decision?.action == .direct {
+            directFD(clientFD: clientFD, host: effectiveHost, port: port, seed: seed, event: enrichedEvent)
+            return
+        }
+
         let type = node.type.lowercased()
         if (type == "ss" || type == "shadowsocks"),
            node.cipher?.lowercased().hasPrefix("2022-blake3-") == true {
-            ss2022CollectAndDialFD(clientFD: clientFD, host: host, port: port, seed: seed, event: event)
+            ss2022CollectAndDialFD(clientFD: clientFD, host: effectiveHost, port: port, seed: seed, event: enrichedEvent)
         } else if type == "socks5", node.username == nil, node.password == nil {
-            socks5FD(clientFD: clientFD, host: host, port: port, seed: seed)
+            socks5FD(clientFD: clientFD, host: effectiveHost, port: port, seed: seed)
         } else {
-            forwardThroughLocalHTTP(clientFD: clientFD, host: host, port: port, seed: seed)
+            forwardThroughLocalHTTP(clientFD: clientFD, host: effectiveHost, port: port, seed: seed)
+        }
+    }
+
+    /// Direct TCP outbound for RuleAction.direct flows from L3 TUN.
+    private func directFD(clientFD: Int32, host: String, port: Int, seed: Data, event: TrafficEvent?) {
+        let fl = fcntl(clientFD, F_GETFL, 0)
+        _ = fcntl(clientFD, F_SETFL, fl & ~O_NONBLOCK)
+        let start = Date()
+        let remote = PosixTCP(queue: queue)
+        let targetIP = ProxyNode.resolveIPv4(host) ?? host
+        do {
+            try remote.connect(host: targetIP, port: UInt16(clamping: port), timeoutSeconds: 8)
+        } catch {
+            Darwin.close(clientFD)
+            return
+        }
+        let hsMs = Int(Date().timeIntervalSince(start) * 1000)
+        if let event {
+            TrafficLogStore.append(event.resolved(handshakeMs: hsMs))
+        }
+        if seed.isEmpty {
+            pipeFD(clientFD: clientFD, remote: remote)
+        } else {
+            remote.send(seed) { [weak self] err in
+                guard let self, err == nil else {
+                    remote.closeSync()
+                    Darwin.close(clientFD)
+                    return
+                }
+                self.pipeFD(clientFD: clientFD, remote: remote)
+            }
         }
     }
 
@@ -73,7 +186,7 @@ final class UpstreamBridge {
             return
         }
         let authority = host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
-        let request = "CONNECT \(authority) HTTP/1.1\r\nHost: \(authority)\r\n\r\n"
+        let request = "CONNECT \(authority) HTTP/1.1\r\nHost: \(authority)\r\nX-SuperV-Internal: 1\r\n\r\n"
         func fail() {
             remote.closeSync()
             close(clientFD)
@@ -1213,5 +1326,107 @@ final class UpstreamBridge {
         }, onFail: { _ in
             client.cancel()
         })
+    }
+
+    // MARK: - Trojan & VLESS upstream (NWConnection)
+
+    private func trojan(client: NWConnection, host: String, port: Int, seed: Data) {
+        guard let password = node.password, !password.isEmpty else {
+            client.cancel(); return
+        }
+        let params = TrojanProtocol.tlsParameters(
+            sni: node.effectiveSNI,
+            skipCertVerify: node.skipCertVerify,
+            queue: queue,
+            interface: preferredOutboundInterface
+        )
+        let remote = NWConnection(to: endpoint(), using: params)
+        remote.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                let frame = TrojanProtocol.encodeRequest(password: password, host: host, port: port, initialPayload: seed)
+                remote.send(content: frame, completion: .contentProcessed { err in
+                    guard err == nil else { client.cancel(); remote.cancel(); return }
+                    self.pipe(client, remote)
+                })
+            case .failed:
+                client.cancel(); remote.cancel()
+            default:
+                break
+            }
+        }
+        remote.start(queue: queue)
+    }
+
+    private func vless(client: NWConnection, host: String, port: Int, seed: Data) {
+        guard let uuid = node.uuid, !uuid.isEmpty else {
+            client.cancel(); return
+        }
+        let params = VLESSProtocol.transportParameters(node: node, queue: queue, interface: preferredOutboundInterface)
+        let remote = NWConnection(to: endpoint(), using: params)
+        let reader = VLESSProtocol.ResponseReader()
+        remote.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                guard let frame = try? VLESSProtocol.encodeRequest(uuid: uuid, host: host, port: port, initialPayload: seed) else {
+                    client.cancel(); remote.cancel(); return
+                }
+                remote.send(content: frame, completion: .contentProcessed { err in
+                    guard err == nil else { client.cancel(); remote.cancel(); return }
+                    self.pipeVLESS(client: client, remote: remote, reader: reader)
+                })
+            case .failed:
+                client.cancel(); remote.cancel()
+            default:
+                break
+            }
+        }
+        remote.start(queue: queue)
+    }
+
+    private func pipeVLESS(client: NWConnection, remote: NWConnection, reader: VLESSProtocol.ResponseReader) {
+        func pumpUp() {
+            client.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { data, _, isComplete, error in
+                if let data, !data.isEmpty {
+                    remote.send(content: data, completion: .contentProcessed { err in
+                        if err != nil || isComplete { client.cancel(); remote.cancel() }
+                        else { pumpUp() }
+                    })
+                } else if isComplete || error != nil {
+                    client.cancel(); remote.cancel()
+                } else {
+                    pumpUp()
+                }
+            }
+        }
+        func pumpDown() {
+            remote.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { data, _, isComplete, error in
+                if let data, !data.isEmpty {
+                    do {
+                        let plain = try reader.feed(data)
+                        if !plain.isEmpty {
+                            client.send(content: plain, completion: .contentProcessed { err in
+                                if err != nil || isComplete { client.cancel(); remote.cancel() }
+                                else { pumpDown() }
+                            })
+                        } else if isComplete {
+                            client.cancel(); remote.cancel()
+                        } else {
+                            pumpDown()
+                        }
+                    } catch {
+                        client.cancel(); remote.cancel()
+                    }
+                } else if isComplete || error != nil {
+                    client.cancel(); remote.cancel()
+                } else {
+                    pumpDown()
+                }
+            }
+        }
+        pumpUp()
+        pumpDown()
     }
 }

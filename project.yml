@@ -2,8 +2,8 @@ name: SuperV
 options:
   bundleIdPrefix: dev.superv
   deploymentTarget:
-    iOS: "26.0"
-    macOS: "15.0"
+    iOS: "17.0"
+    macOS: "14.0"
   developmentLanguage: en
   xcodeVersion: "26.0"
   createIntermediateGroups: true
@@ -14,6 +14,8 @@ settings:
   base:
     DEVELOPMENT_TEAM: ""
     SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: "4"
 targets:
   SuperV:
     type: application
@@ -28,7 +30,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app
         TARGETED_DEVICE_FAMILY: "1,2"
-        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         INFOPLIST_KEY_CFBundleDisplayName: SuperV
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -73,7 +75,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app.PacketTunnel
-        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         CODE_SIGN_ENTITLEMENTS: PacketTunnel/PacketTunnel.entitlements
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
@@ -108,7 +110,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app.mac
-        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
         INFOPLIST_KEY_CFBundleDisplayName: SuperV
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于本机代理与 VPN
         CODE_SIGN_ENTITLEMENTS: SuperV/SuperVMac.entitlements
@@ -137,7 +139,7 @@ targets:
           - CFBundleURLName: dev.superv.app.mac
             CFBundleURLSchemes:
               - superv
-        LSMinimumSystemVersion: "15.0"
+        LSMinimumSystemVersion: "14.0"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
 
@@ -159,7 +161,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app.mac.PacketTunnel
-        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
         CODE_SIGN_ENTITLEMENTS: PacketTunnel/PacketTunnelMac.entitlements
         CODE_SIGN_STYLE: Automatic
         REGISTER_APP_GROUPS: YES

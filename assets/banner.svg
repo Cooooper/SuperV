@@ -42,35 +42,35 @@
       <circle cx="32" cy="19" r="3.5" fill="#34D399"/>
 
       <text x="82" y="47" fill="url(#titleGrad)" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="48" font-weight="800" letter-spacing="-1.2">SuperV</text>
-      <rect x="272" y="17" width="136" height="28" rx="14" fill="#1E293B" stroke="#818CF8" stroke-opacity="0.55" stroke-width="1"/>
-      <text x="340" y="36" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="13" font-weight="600">iOS · macOS</text>
+      <rect x="272" y="17" width="176" height="28" rx="14" fill="#1E293B" stroke="#818CF8" stroke-opacity="0.55" stroke-width="1"/>
+      <text x="360" y="36" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="13" font-weight="600">iOS 17+ · macOS 14+</text>
 
       <text x="0" y="114" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="25" font-weight="700" letter-spacing="-0.4">
-        Native Swift PacketTunnel VPN Client
+        Native Swift VPN &amp; Developer Proxy for Apple Devices
       </text>
       <text x="0" y="148" fill="#94A3B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17">
-        No Go runtime. No bloated cores. Stays rock-solid under iOS's 50 MB limit.
+        Zero Go runtime. Live 50 MB memory gauge. Rule engine + SNI + Fake-IP DNS.
       </text>
       <text x="0" y="174" fill="#94A3B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17">
-        Pure-Swift Shadowsocks 2022 (BLAKE3) · L3 TUN + L7 HTTP · Clash &amp; Surge.
+        Pure-Swift SS2022 · Trojan · VLESS · Shortcuts · macOS CLI &amp; MCP Server.
       </text>
 
       <g transform="translate(0, 206)">
-        <rect x="0" y="0" width="212" height="36" rx="10" fill="#0C223B" stroke="#38BDF8" stroke-opacity="0.45"/>
+        <rect x="0" y="0" width="218" height="36" rx="10" fill="#0C223B" stroke="#38BDF8" stroke-opacity="0.45"/>
         <circle cx="18" cy="18" r="5" fill="#38BDF8"/>
-        <text x="32" y="23" fill="#E0F2FE" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="13" font-weight="600">SS2022 + BLAKE3</text>
+        <text x="32" y="23" fill="#E0F2FE" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12.5" font-weight="600">SS2022 · Trojan · VLESS</text>
 
-        <rect x="224" y="0" width="196" height="36" rx="10" fill="#0B2A24" stroke="#34D399" stroke-opacity="0.45"/>
-        <circle cx="242" cy="18" r="5" fill="#34D399"/>
-        <text x="256" y="23" fill="#D1FAE5" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="13" font-weight="600">L3 TUN + L7 HTTP</text>
+        <rect x="230" y="0" width="194" height="36" rx="10" fill="#0B2A24" stroke="#34D399" stroke-opacity="0.45"/>
+        <circle cx="248" cy="18" r="5" fill="#34D399"/>
+        <text x="262" y="23" fill="#D1FAE5" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12.5" font-weight="600">50 MB Memory Gauge</text>
 
-        <rect x="432" y="0" width="184" height="36" rx="10" fill="#1A1D3D" stroke="#818CF8" stroke-opacity="0.45"/>
-        <circle cx="450" cy="18" r="5" fill="#818CF8"/>
-        <text x="464" y="23" fill="#E0E7FF" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="13" font-weight="600">Clash &amp; Surge</text>
+        <rect x="436" y="0" width="184" height="36" rx="10" fill="#1A1D3D" stroke="#818CF8" stroke-opacity="0.45"/>
+        <circle cx="454" cy="18" r="5" fill="#818CF8"/>
+        <text x="468" y="23" fill="#E0E7FF" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12.5" font-weight="600">CLI + MCP Server</text>
       </g>
 
       <text x="0" y="280" fill="#64748B" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12.5">
-        utun → hev-socks5-tunnel → BSD SOCKS5 → UpstreamBridge · Hot Node Switch · Live Traffic
+        utun → hev → SNI/Fake-IP → RuleEngine → SS2022 / Trojan / VLESS · App Intents · iCloud Sync
       </text>
     </g>
 
@@ -82,34 +82,34 @@
       <circle cx="22" cy="20" r="5" fill="#F87171"/>
       <circle cx="40" cy="20" r="5" fill="#FBBF24"/>
       <circle cx="58" cy="20" r="5" fill="#34D399"/>
-      <text x="228" y="24" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12">NetworkExtension · dual-plane data path</text>
+      <text x="228" y="24" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12">SuperV v0.4.0 · Developer-First Stack</text>
 
       <g transform="translate(22, 58)">
         <rect x="0" y="0" width="396" height="54" rx="10" fill="#0F172A" stroke="#1E3A5F"/>
-        <text x="16" y="22" fill="#38BDF8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12" font-weight="700">L3 TUN (All Raw TCP Apps)</text>
-        <text x="16" y="41" fill="#CBD5E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">utun → hev → 127.0.0.1:18889 SOCKS5</text>
+        <text x="16" y="22" fill="#38BDF8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12" font-weight="700">L3 TUN + SNI Sniffer + Fake-IP DNS</text>
+        <text x="16" y="41" fill="#CBD5E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">utun → hev → SOCKS5/UDP → RuleEngine</text>
       </g>
 
       <g transform="translate(22, 124)">
         <rect x="0" y="0" width="396" height="54" rx="10" fill="#0F172A" stroke="#1E3A5F"/>
-        <text x="16" y="22" fill="#34D399" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12" font-weight="700">L7 HTTP CONNECT (Browsers / WebKit)</text>
-        <text x="16" y="41" fill="#CBD5E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">System Proxy → 127.0.0.1:18888 LocalHTTP</text>
+        <text x="16" y="22" fill="#34D399" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12" font-weight="700">Pure-Swift Multi-Protocol Outbound</text>
+        <text x="16" y="41" fill="#CBD5E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">SS2022 · AEAD · Trojan · VLESS · SOCKS5</text>
       </g>
 
       <g transform="translate(22, 190)">
         <rect x="0" y="0" width="396" height="54" rx="10" fill="#0F172A" stroke="#312E81"/>
-        <text x="16" y="22" fill="#A5B4FC" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12" font-weight="700">UNIFIED UPSTREAM BRIDGE (Pure Swift)</text>
-        <text x="16" y="41" fill="#CBD5E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">SS2022 (SIP023) · AEAD · HTTP/S · SOCKS5</text>
+        <text x="16" y="22" fill="#A5B4FC" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12" font-weight="700">Apple Native + AI Agent Control Plane</text>
+        <text x="16" y="41" fill="#CBD5E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">App Intents · iCloud · superv-cli · MCP</text>
       </g>
 
       <g transform="translate(22, 260)">
         <rect x="0" y="0" width="192" height="44" rx="10" fill="#0C223B" stroke="#38BDF8" stroke-opacity="0.4"/>
-        <text x="96" y="20" text-anchor="middle" fill="#7DD3FC" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="700">&lt; 50 MB RAM</text>
-        <text x="96" y="36" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5">PacketTunnel safe</text>
+        <text x="96" y="20" text-anchor="middle" fill="#7DD3FC" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="700">14.2 / 50 MB</text>
+        <text x="96" y="36" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5">Live Jetsam Gauge</text>
 
         <rect x="204" y="0" width="192" height="44" rx="10" fill="#0B2A24" stroke="#34D399" stroke-opacity="0.4"/>
         <text x="300" y="20" text-anchor="middle" fill="#6EE7B7" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="700">Zero Go / Rust</text>
-        <text x="300" y="36" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5">Readable Swift core</text>
+        <text x="300" y="36" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5">100% Readable Swift</text>
       </g>
     </g>
     

@@ -9,13 +9,23 @@ enum SubscriptionParser {
             switch self {
             case .empty: return "订阅内容为空"
             case .noSupportedNodes(let total, let kinds):
-                return "共 \(total) 个节点（\(kinds)），没有可用的 http/https/socks5/ss(AEAD)"
+                return "共 \(total) 个节点（\(kinds)），没有可用的 http/https/socks5/ss/trojan/vless 节点"
             }
         }
     }
 
-    /// Auto-detect Clash YAML or Surge conf.
+    struct ParsedBundle {
+        let nodes: [ProxyNode]
+        let rules: [RoutingRule]
+    }
+
+    /// Auto-detect Clash YAML or Surge conf (backward-compatible nodes-only entrypoint).
     static func parse(text: String) throws -> [ProxyNode] {
+        try parseWithRules(text: text).nodes
+    }
+
+    /// Auto-detect Clash YAML or Surge conf and extract both supported nodes and split-routing rules.
+    static func parseWithRules(text: String) throws -> ParsedBundle {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw ParseError.empty }
 
@@ -24,7 +34,8 @@ enum SubscriptionParser {
             if nodes.isEmpty {
                 throw ParseError.noSupportedNodes(total: estimateClashProxyCount(trimmed), kinds: "Clash")
             }
-            return nodes
+            let rules = RuleEngine.parseClashRules(yaml: trimmed)
+            return ParsedBundle(nodes: nodes, rules: rules)
         }
 
         if trimmed.contains("[Proxy]") || trimmed.contains("#!MANAGED-CONFIG") || trimmed.contains("[General]") {
@@ -33,17 +44,18 @@ enum SubscriptionParser {
                 let inv = SurgeSubscriptionParser.inventory(trimmed)
                 throw ParseError.noSupportedNodes(total: total, kinds: inv.isEmpty ? "Surge" : inv)
             }
-            return nodes
+            let rules = RuleEngine.parseSurgeRules(conf: trimmed)
+            return ParsedBundle(nodes: nodes, rules: rules)
         }
 
         if let nodes = try? ClashSubscriptionParser.parse(yaml: trimmed), !nodes.isEmpty {
-            return nodes
+            return ParsedBundle(nodes: nodes, rules: RuleEngine.parseClashRules(yaml: trimmed))
         }
         let (nodes, total) = SurgeSubscriptionParser.parse(conf: trimmed)
         if nodes.isEmpty {
             throw ParseError.noSupportedNodes(total: max(total, 1), kinds: "未知格式")
         }
-        return nodes
+        return ParsedBundle(nodes: nodes, rules: RuleEngine.parseSurgeRules(conf: trimmed))
     }
 
     private static func estimateClashProxyCount(_ text: String) -> Int {
@@ -76,6 +88,8 @@ enum SurgeSubscriptionParser {
             let parts = splitCSV(rhs)
             guard let type = parts.first?.lowercased() else { continue }
             let kv = parseKV(parts)
+            let sni = kv["sni"] ?? kv["servername"]
+            let skipCert = rhs.contains("skip-cert-verify=true")
 
             switch type {
             case "http", "https", "socks5", "socks5-tls":
@@ -96,11 +110,12 @@ enum SurgeSubscriptionParser {
                         port: port,
                         username: user,
                         password: pass,
-                        skipCertVerify: rhs.contains("skip-cert-verify=true")
+                        skipCertVerify: skipCert,
+                        sni: sni,
+                        tls: mapped == "https"
                     )
                 )
             case "ss", "custom":
-                // Surge: name = ss, host, port, encrypt-method=aes-256-gcm|2022-blake3-*, password=xxx
                 guard parts.count >= 3, let port = Int(parts[2]) else { continue }
                 let server = parts[1]
                 let method = (kv["encrypt-method"] ?? kv["method"] ?? "").lowercased()
@@ -119,8 +134,44 @@ enum SurgeSubscriptionParser {
                         server: server,
                         port: port,
                         password: password,
-                        skipCertVerify: rhs.contains("skip-cert-verify=true"),
+                        skipCertVerify: skipCert,
                         cipher: methodNorm
+                    )
+                )
+            case "trojan":
+                // Surge: name = trojan, host, port, password=xxx, sni=example.com, skip-cert-verify=true
+                guard parts.count >= 3, let port = Int(parts[2]), let password = kv["password"] else { continue }
+                if let ws = kv["ws"]?.lowercased(), ws == "true" { continue }
+                nodes.append(
+                    ProxyNode(
+                        name: name,
+                        type: "trojan",
+                        server: parts[1],
+                        port: port,
+                        password: password,
+                        skipCertVerify: skipCert,
+                        sni: sni,
+                        tls: true
+                    )
+                )
+            case "vless":
+                // Surge/custom: name = vless, host, port, username=<uuid>|uuid=<uuid>, tls=true, sni=...
+                guard parts.count >= 3, let port = Int(parts[2]) else { continue }
+                let uuid = kv["uuid"] ?? kv["username"]
+                guard let uuid, !uuid.isEmpty else { continue }
+                if let ws = kv["ws"]?.lowercased(), ws == "true" { continue }
+                let useTLS = (kv["tls"]?.lowercased() ?? (port == 443 ? "true" : "false")) == "true"
+                nodes.append(
+                    ProxyNode(
+                        name: name,
+                        type: "vless",
+                        server: parts[1],
+                        port: port,
+                        skipCertVerify: skipCert,
+                        sni: sni,
+                        uuid: uuid,
+                        flow: kv["flow"],
+                        tls: useTLS
                     )
                 )
             default:

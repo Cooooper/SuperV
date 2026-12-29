@@ -1,5 +1,6 @@
 import Foundation
 import NetworkExtension
+import Network
 import Combine
 
 struct ConnectivityProbeResult: Identifiable, Equatable {
@@ -11,6 +12,8 @@ struct ConnectivityProbeResult: Identifiable, Equatable {
 
 @MainActor
 final class VPNManager: ObservableObject {
+    static let shared = VPNManager()
+
     #if os(macOS)
     static let tunnelBundleID = "dev.superv.app.mac.PacketTunnel"
     #else
@@ -33,6 +36,38 @@ final class VPNManager: ObservableObject {
     @Published var connectivityResults: [ConnectivityProbeResult] = []
     /// One-line live summary, e.g. "8/10 项连通测试通过".
     @Published var connectivityStatusText: String = ""
+
+    /// v0.2+ split routing mode, subscription rules, custom overrides, and node RTT map
+    @Published var routingMode: RoutingMode = {
+        let raw = AppGroup.defaults.string(forKey: AppGroup.Key.routingMode) ?? RoutingMode.rule.rawValue
+        return RoutingMode(rawValue: raw) ?? .rule
+    }()
+    @Published var customRulesText: String = AppGroup.defaults.string(forKey: AppGroup.Key.customRulesText) ?? ""
+    @Published var subscriptionRules: [RoutingRule] = {
+        guard let data = AppGroup.defaults.data(forKey: AppGroup.Key.subscriptionRulesJSON),
+              let decoded = try? JSONDecoder().decode([RoutingRule].self, from: data) else { return [] }
+        return decoded
+    }()
+    /// Node ID -> TCP handshake RTT in ms (`-1` means timeout/unreachable).
+    @Published var nodeLatencies: [String: Int] = [:]
+    @Published var isTestingLatencies = false
+
+    /// v0.3+ live PacketTunnel 50 MB memory gauge telemetry
+    @Published var latestMemoryMB: Double?
+    @Published var latestPeakMemoryMB: Double?
+    @Published var latestActiveStreams: Int?
+
+    /// v0.4+ iCloud sync & macOS local developer control API
+    @Published var iCloudSyncEnabled: Bool = CloudSyncManager.isEnabled
+    @Published var localControlAPIEnabled: Bool = {
+        if AppGroup.defaults.object(forKey: AppGroup.Key.localControlAPIEnabled) == nil { return true }
+        return AppGroup.defaults.bool(forKey: AppGroup.Key.localControlAPIEnabled)
+    }()
+
+    let ruleEngine = RuleEngine.loadFromAppGroup()
+    #if os(macOS)
+    private let controlServer = LocalControlServer()
+    #endif
 
     var connectivityFailedResults: [ConnectivityProbeResult] {
         connectivityResults.filter { !$0.ok }
@@ -114,6 +149,8 @@ final class VPNManager: ObservableObject {
             $0.host.lowercased().contains(q)
                 || $0.method.lowercased().contains(q)
                 || String($0.port).contains(q)
+                || ($0.rule?.lowercased().contains(q) ?? false)
+                || ($0.action?.lowercased().contains(q) ?? false)
         }
     }
 
@@ -144,6 +181,11 @@ final class VPNManager: ObservableObject {
     init() {
         loadSubscriptions()
         selectedNodeID = AppGroup.defaults.string(forKey: AppGroup.Key.selectedNodeID) ?? nodes.first?.id
+        ruleEngine.update(
+            subscriptionRules: subscriptionRules,
+            customRules: RuleEngine.parseCustomRules(customRulesText),
+            mode: routingMode
+        )
         Task { await reloadManager() }
         statusObserver = NotificationCenter.default.addObserver(
             forName: .NEVPNStatusDidChange,
@@ -158,7 +200,11 @@ final class VPNManager: ObservableObject {
                     self.scheduleAutoProbeIngest()
                 } else {
                     self.resetConnectivityProbe()
+                    self.latestMemoryMB = nil
+                    self.latestPeakMemoryMB = nil
+                    self.latestActiveStreams = nil
                 }
+                self.publishWidgetSnapshot()
                 if self.status == .disconnected, previous != .disconnecting, previous != .invalid {
                     do {
                         try await connection.fetchLastDisconnectError()
@@ -171,6 +217,12 @@ final class VPNManager: ObservableObject {
             }
         }
         refreshTraffic()
+        publishWidgetSnapshot()
+        #if os(macOS)
+        if localControlAPIEnabled {
+            controlServer.start()
+        }
+        #endif
     }
 
     private func resetConnectivityProbe() {
@@ -359,13 +411,16 @@ final class VPNManager: ObservableObject {
             return
         }
         do {
-            let parsed = try SubscriptionParser.parse(text: raw)
-            subscriptions[idx].nodes = parsed
+            let bundle = try SubscriptionParser.parseWithRules(text: raw)
+            subscriptions[idx].nodes = bundle.nodes
             subscriptions[idx].lastUpdated = Date()
             subscriptions[idx].lastError = nil
             touchSubscriptionUsed(id)
-            nodes = parsed
-            selectedNodeID = parsed.first?.id
+            nodes = bundle.nodes
+            selectedNodeID = bundle.nodes.first?.id
+            if !bundle.rules.isEmpty {
+                applySubscriptionRules(bundle.rules)
+            }
             lastError = nil
             saveSelection()
         } catch {
@@ -545,18 +600,22 @@ final class VPNManager: ObservableObject {
         do {
             let data = try await downloadSubscription(from: url)
             let text = decodeSubscriptionBody(data)
-            let parsed = try SubscriptionParser.parse(text: text)
+            let bundle = try SubscriptionParser.parseWithRules(text: text)
             guard let i = subscriptions.firstIndex(where: { $0.id == id }) else { return }
-            subscriptions[i].nodes = parsed
+            subscriptions[i].nodes = bundle.nodes
             subscriptions[i].lastUpdated = Date()
             subscriptions[i].lastError = nil
             touchSubscriptionUsed(id)
-            nodes = parsed
-            if selectedNodeID == nil || !parsed.contains(where: { $0.id == selectedNodeID }) {
-                selectedNodeID = parsed.first?.id
+            nodes = bundle.nodes
+            if selectedNodeID == nil || !bundle.nodes.contains(where: { $0.id == selectedNodeID }) {
+                selectedNodeID = bundle.nodes.first?.id
+            }
+            if !bundle.rules.isEmpty {
+                applySubscriptionRules(bundle.rules)
             }
             lastError = nil
             saveSelection()
+            CloudSyncManager.push(subscriptions: subscriptions, customRules: customRulesText, routingMode: routingMode)
         } catch {
             let msg = "拉取失败：\(error.localizedDescription)"
             if let i = subscriptions.firstIndex(where: { $0.id == id }) {
@@ -815,7 +874,228 @@ final class VPNManager: ObservableObject {
 
     func readTrafficMetrics() async -> TunnelTrafficMetrics? {
         guard status == .connected || status == .reasserting else { return nil }
-        return await providerResponse(to: "trafficMetrics")
+        let metrics: TunnelTrafficMetrics? = await providerResponse(to: "trafficMetrics")
+        if let metrics {
+            latestMemoryMB = metrics.memoryFootprintMB
+            latestPeakMemoryMB = metrics.peakMemoryMB
+            latestActiveStreams = metrics.activeStreams
+            publishWidgetSnapshot()
+        }
+        return metrics
+    }
+
+    // MARK: - v0.2+ Split Routing & Rule Explainer
+
+    func setRoutingMode(_ mode: RoutingMode) {
+        routingMode = mode
+        AppGroup.defaults.set(mode.rawValue, forKey: AppGroup.Key.routingMode)
+        ruleEngine.setMode(mode)
+        publishWidgetSnapshot()
+        CloudSyncManager.push(subscriptions: subscriptions, customRules: customRulesText, routingMode: mode)
+        if status == .connected {
+            sendTunnelCommand("setMode:\(mode.rawValue)")
+        }
+        showToast("已切换为\(mode.displayName)模式")
+    }
+
+    func saveCustomRules(_ text: String) {
+        customRulesText = text
+        AppGroup.defaults.set(text, forKey: AppGroup.Key.customRulesText)
+        let parsed = RuleEngine.parseCustomRules(text)
+        ruleEngine.update(customRules: parsed)
+        CloudSyncManager.push(subscriptions: subscriptions, customRules: text, routingMode: routingMode)
+        if status == .connected {
+            sendTunnelCommand("reloadRules")
+        }
+        showToast("已保存 \(parsed.count) 条自定义规则")
+    }
+
+    func appendCustomRule(host: String, action: RuleAction) {
+        let clean = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let line: String
+        if RuleEngine.parseIPv4(clean) != nil {
+            line = "IP-CIDR,\(clean)/32,\(action.rawValue)"
+        } else {
+            line = "DOMAIN-SUFFIX,\(clean),\(action.rawValue)"
+        }
+        let existing = customRulesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let updated = existing.isEmpty ? line : (line + "\n" + existing)
+        saveCustomRules(updated)
+    }
+
+    func explainRule(host: String, port: Int = 443) -> RuleDecision {
+        ruleEngine.evaluate(host: host, port: port)
+    }
+
+    private func applySubscriptionRules(_ rules: [RoutingRule]) {
+        subscriptionRules = rules
+        if let data = try? JSONEncoder().encode(rules) {
+            AppGroup.defaults.set(data, forKey: AppGroup.Key.subscriptionRulesJSON)
+        }
+        ruleEngine.update(subscriptionRules: rules)
+        if status == .connected {
+            sendTunnelCommand("reloadRules")
+        }
+    }
+
+    private func sendTunnelCommand(_ message: String) {
+        guard let session = manager?.connection as? NETunnelProviderSession else { return }
+        try? session.sendProviderMessage(Data(message.utf8)) { _ in }
+    }
+
+    // MARK: - v0.2+ Concurrent Node Latency Testing
+
+    func testAllNodesLatency() async {
+        guard !isTestingLatencies, !nodes.isEmpty else { return }
+        isTestingLatencies = true
+        defer { isTestingLatencies = false }
+
+        let targets = nodes
+        let maxConcurrent = 8
+        await withTaskGroup(of: (String, Int).self) { group in
+            var iterator = targets.makeIterator()
+            for _ in 0..<min(maxConcurrent, targets.count) {
+                if let node = iterator.next() {
+                    group.addTask {
+                        let ms = await Self.probeNodeTCP(host: node.server, port: node.port)
+                        return (node.id, ms)
+                    }
+                }
+            }
+            for await (id, ms) in group {
+                nodeLatencies[id] = ms
+                if let next = iterator.next() {
+                    group.addTask {
+                        let nextMs = await Self.probeNodeTCP(host: next.server, port: next.port)
+                        return (next.id, nextMs)
+                    }
+                }
+            }
+        }
+    }
+
+    func selectFastestNode() {
+        let ranked = nodes.compactMap { node -> (ProxyNode, Int)? in
+            guard let ms = nodeLatencies[node.id], ms > 0 else { return nil }
+            return (node, ms)
+        }.sorted { $0.1 < $1.1 }
+        guard let best = ranked.first else {
+            showToast("请先测速或暂无可达节点")
+            return
+        }
+        selectNode(best.0.id)
+        showToast("已选最快节点：\(best.0.name)（\(best.1) ms）")
+    }
+
+    private nonisolated static func probeNodeTCP(host: String, port: Int, timeoutSeconds: Double = 2.5) async -> Int {
+        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else { return -1 }
+        return await withCheckedContinuation { cont in
+            let queue = DispatchQueue(label: "dev.superv.app.rtt.\(UUID().uuidString)")
+            let conn = NWConnection(to: .hostPort(host: NWEndpoint.Host(host), port: nwPort), using: .tcp)
+            let start = Date()
+            let lock = NSLock()
+            var finished = false
+            func complete(_ ms: Int) {
+                lock.lock()
+                guard !finished else { lock.unlock(); return }
+                finished = true
+                lock.unlock()
+                conn.stateUpdateHandler = nil
+                conn.cancel()
+                cont.resume(returning: ms)
+            }
+            conn.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                    complete(ms)
+                case .failed:
+                    complete(-1)
+                default:
+                    break
+                }
+            }
+            conn.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeoutSeconds) {
+                complete(-1)
+            }
+        }
+    }
+
+    // MARK: - v0.4+ iCloud Sync, Widget Snapshot & Local Control API
+
+    func setICloudSyncEnabled(_ enabled: Bool) {
+        iCloudSyncEnabled = enabled
+        CloudSyncManager.isEnabled = enabled
+        if enabled {
+            CloudSyncManager.push(subscriptions: subscriptions, customRules: customRulesText, routingMode: routingMode)
+            showToast("已开启 iCloud 同步")
+        } else {
+            showToast("已关闭 iCloud 同步")
+        }
+    }
+
+    func syncFromCloudNow() {
+        guard iCloudSyncEnabled else {
+            showToast("请先开启 iCloud 同步")
+            return
+        }
+        guard let payload = CloudSyncManager.pull() else {
+            CloudSyncManager.push(subscriptions: subscriptions, customRules: customRulesText, routingMode: routingMode)
+            showToast("已将本地配置同步至 iCloud")
+            return
+        }
+        var merged = 0
+        for entry in payload.subscriptions {
+            if let idx = subscriptions.firstIndex(where: { $0.id == entry.id || $0.url == entry.url }) {
+                if subscriptions[idx].url.isEmpty {
+                    subscriptions[idx].url = entry.url
+                    merged += 1
+                }
+            } else {
+                subscriptions.append(SubscriptionProfile(id: entry.id, name: entry.name, url: entry.url))
+                merged += 1
+            }
+        }
+        if !payload.customRules.isEmpty && customRulesText.isEmpty {
+            saveCustomRules(payload.customRules)
+        }
+        if let mode = RoutingMode(rawValue: payload.routingMode) {
+            routingMode = mode
+            ruleEngine.setMode(mode)
+        }
+        saveSelection()
+        showToast(merged > 0 ? "已从 iCloud 同步 \(merged) 条订阅" : "iCloud 配置已是最新")
+    }
+
+    #if os(macOS)
+    func setLocalControlAPIEnabled(_ enabled: Bool) {
+        localControlAPIEnabled = enabled
+        AppGroup.defaults.set(enabled, forKey: AppGroup.Key.localControlAPIEnabled)
+        if enabled {
+            controlServer.start()
+            showToast("已启动本地控制 API（127.0.0.1:\(LocalControlServer.defaultPort)）")
+        } else {
+            controlServer.stop()
+            showToast("已关闭本地控制 API")
+        }
+    }
+    #endif
+
+    func publishWidgetSnapshot() {
+        WidgetSnapshot.save(
+            WidgetSnapshot(
+                updatedAt: Date(),
+                status: statusText,
+                isConnected: status == .connected,
+                nodeName: selectedNode?.name,
+                routingMode: routingMode.rawValue,
+                memoryFootprintMB: latestMemoryMB,
+                peakMemoryMB: latestPeakMemoryMB,
+                activeStreams: latestActiveStreams
+            )
+        )
     }
 
     private func providerResponse<Response: Decodable>(to message: String) async -> Response? {

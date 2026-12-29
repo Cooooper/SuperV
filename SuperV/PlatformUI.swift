@@ -40,6 +40,19 @@ extension View {
         self
         #endif
     }
+
+    @ViewBuilder
+    func supervTabBarMinimizeBehavior() -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            self.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
 }
 
 enum SuperVToolbar {

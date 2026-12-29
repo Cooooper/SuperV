@@ -1,5 +1,5 @@
 name: Feature Request
-description: Suggest a protocol, routing rule, or UI improvement
+description: Suggest a protocol, routing rule, Apple ecosystem, or developer workflow improvement
 labels: ["enhancement"]
 body:
   - type: textarea

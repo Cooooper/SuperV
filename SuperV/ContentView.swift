@@ -14,7 +14,7 @@ struct ContentView: View {
                 vpn.refreshTraffic()
             }
             .onOpenURL { url in
-                // superv://connect | disconnect | toggle | node/<name> | node?name=
+                // superv://connect | disconnect | toggle | mode/<rule|global|direct> | node/<name> | node?name=
                 let host = (url.host ?? "").lowercased()
                 Task {
                     switch host {
@@ -24,6 +24,11 @@ struct ContentView: View {
                         if vpn.isConnected { vpn.disconnect() }
                     case "toggle":
                         await vpn.toggle()
+                    case "mode":
+                        let modeRaw = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+                        if let mode = RoutingMode(rawValue: modeRaw) {
+                            vpn.setRoutingMode(mode)
+                        }
                     case "node":
                         let name = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                             .removingPercentEncoding
@@ -66,17 +71,20 @@ struct ContentView: View {
         .frame(minWidth: 700, minHeight: 500)
         #else
         TabView {
-            Tab("代理", systemImage: "network") {
-                ProxyView(vpn: vpn)
-            }
-            Tab("流量", systemImage: "waveform.path.ecg") {
-                TrafficView(vpn: vpn)
-            }
-            Tab("我的", systemImage: "person.crop.circle") {
-                SettingsView(vpn: vpn)
-            }
+            ProxyView(vpn: vpn)
+                .tabItem {
+                    Label("代理", systemImage: "network")
+                }
+            TrafficView(vpn: vpn)
+                .tabItem {
+                    Label("流量", systemImage: "waveform.path.ecg")
+                }
+            SettingsView(vpn: vpn)
+                .tabItem {
+                    Label("我的", systemImage: "person.crop.circle")
+                }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .supervTabBarMinimizeBehavior()
         .tint(SuperVTheme.tint)
         #endif
     }
