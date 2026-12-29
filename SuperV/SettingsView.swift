@@ -48,7 +48,7 @@ struct SettingsView: View {
                 about
             }
             .supervGroupedListStyle()
-            .navigationTitle("我的")
+            .navigationTitle("设置")
             .supervLargeNavigationTitle()
             .sheet(isPresented: $showCustomRules) { customRulesSheet }
         }
@@ -92,21 +92,12 @@ struct SettingsView: View {
     #endif
 
     private var routingAndSyncSettings: some View {
-        Section("分流与同步") {
-            Picker("路由模式", selection: Binding(
-                get: { vpn.routingMode },
-                set: { vpn.setRoutingMode($0) }
-            )) {
-                ForEach(RoutingMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-
+        Section("分流规则与同步") {
             Button {
                 draftCustomRules = vpn.customRulesText
                 showCustomRules = true
             } label: {
-                LabeledContent("自定义分流规则") {
+                LabeledContent("自定义覆写规则") {
                     let customCount = RuleEngine.parseCustomRules(vpn.customRulesText).count
                     Text("\(customCount) 条自定义 / \(vpn.subscriptionRules.count) 条订阅")
                         .font(.footnote)

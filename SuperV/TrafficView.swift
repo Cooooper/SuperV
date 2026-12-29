@@ -72,7 +72,7 @@ struct TrafficView: View {
             }
         }
         .background(SuperVTheme.page)
-        .navigationTitle("流量")
+        .navigationTitle("诊断")
         .searchable(text: $vpn.trafficQuery, prompt: "搜索主机、规则、动作或端口")
         .toolbar {
             ToolbarItemGroup {
@@ -191,7 +191,7 @@ struct TrafficView: View {
             .navigationDestination(for: TrafficEvent.self) { event in
                 TrafficDetailView(event: vpn.traffic.first(where: { $0.id == event.id }) ?? event, vpn: vpn)
             }
-            .navigationTitle("流量")
+            .navigationTitle("诊断")
             .supervLargeNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: SuperVToolbar.trailing) {

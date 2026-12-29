@@ -6,14 +6,14 @@ body:
     id: platform
     attributes:
       label: Platform
-      options: [iOS, macOS, Both, CLI/MCP]
+      options: [iOS, macOS, Android, All, CLI/MCP]
     validations:
       required: true
   - type: input
     id: env
     attributes:
       label: OS & Xcode Version
-      placeholder: "macOS 14.6 / iOS 17.6 / Xcode 16"
+      placeholder: "macOS 14.6 / iOS 17.6 / Android 15 / Xcode 16"
     validations:
       required: true
   - type: textarea

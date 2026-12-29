@@ -18,13 +18,15 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.MonitorHeart
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.QueryStats
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -41,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -138,7 +141,7 @@ class MainActivity : ComponentActivity() {
 
     private fun connectVpn() {
         if (SuperVStore.selectedNode == null) {
-            SuperVStore.setError("请先选择节点")
+            SuperVStore.setError("请先导入订阅并选择节点")
             return
         }
         SuperVStore.clearError()
@@ -171,35 +174,41 @@ private fun SuperVRootScreen(onToggleVpn: () -> Unit) {
     Scaffold(
         containerColor = p.page,
         bottomBar = {
-            NavigationBar(containerColor = p.row) {
-                val itemColors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = p.tint,
-                    selectedTextColor = p.tint,
-                    unselectedIconColor = p.secondary,
-                    unselectedTextColor = p.secondary,
-                    indicatorColor = p.tintWash
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Rounded.Hub, contentDescription = "代理") },
-                    label = { Text("代理") },
-                    colors = itemColors
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Rounded.MonitorHeart, contentDescription = "流量") },
-                    label = { Text("流量") },
-                    colors = itemColors
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Rounded.Person, contentDescription = "我的") },
-                    label = { Text("我的") },
-                    colors = itemColors
-                )
+            Column {
+                HorizontalDivider(thickness = 0.5.dp, color = p.separator)
+                NavigationBar(
+                    containerColor = p.row,
+                    tonalElevation = 0.dp
+                ) {
+                    val itemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = p.tint,
+                        selectedTextColor = p.tint,
+                        unselectedIconColor = p.secondary,
+                        unselectedTextColor = p.secondary,
+                        indicatorColor = Color.Transparent
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Rounded.Public, contentDescription = "代理") },
+                        label = { Text("代理", fontSize = 11.sp, fontWeight = if (selectedTab == 0) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = itemColors
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Rounded.QueryStats, contentDescription = "诊断") },
+                        label = { Text("诊断", fontSize = 11.sp, fontWeight = if (selectedTab == 1) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = itemColors
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Rounded.Tune, contentDescription = "设置") },
+                        label = { Text("设置", fontSize = 11.sp, fontWeight = if (selectedTab == 2) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = itemColors
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -210,7 +219,6 @@ private fun SuperVRootScreen(onToggleVpn: () -> Unit) {
                 else -> SettingsScreen()
             }
 
-            // Floating bottom pill Toast matching iOS ToastBanner.swift
             AnimatedVisibility(
                 visible = toast != null,
                 enter = fadeIn() + slideInVertically { it / 2 },
@@ -221,16 +229,16 @@ private fun SuperVRootScreen(onToggleVpn: () -> Unit) {
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = p.row.copy(alpha = 0.96f),
-                    border = BorderStroke(1.dp, p.panelStroke),
-                    shadowElevation = 6.dp
+                    color = p.row.copy(alpha = 0.97f),
+                    border = BorderStroke(0.75.dp, p.panelStroke),
+                    shadowElevation = 3.dp
                 ) {
                     Text(
                         text = toast ?: "",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         color = p.label,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp)
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                     )
                 }
             }

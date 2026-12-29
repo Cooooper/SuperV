@@ -6,21 +6,21 @@
 </p>
 
 <p align="center">
-  <img src="assets/banner.svg" alt="SuperV v0.5.0 — Native iOS, macOS & Android VPN Client" width="100%">
+  <img src="assets/banner.svg" alt="SuperV v0.6.0 — Native iOS, macOS & Android VPN Client" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Cooooper/SuperV/actions/workflows/ci.yml"><img src="https://github.com/Cooooper/SuperV/actions/workflows/ci.yml/badge.svg" alt="macOS & iOS CI"></a>
+  <a href="https://github.com/Cooooper/SuperV/actions/workflows/ci.yml"><img src="https://github.com/Cooooper/SuperV/actions/workflows/ci.yml/badge.svg" alt="3-Platform CI"></a>
   <a href="https://github.com/Cooooper/SuperV/releases"><img src="https://img.shields.io/github/v/release/Cooooper/SuperV?color=38bdf8" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/Platforms-iOS_17%2B_%7C_macOS_14%2B_%7C_Android_8%2B-2ea44f.svg" alt="Platforms">
+  <img src="https://img.shields.io/badge/Platforms-iOS_17%2B_%7C_macOS_14%2B_%7C_Android_10%2B-2ea44f.svg" alt="Platforms">
 </p>
 
-<h3 align="center">A fast, native VPN client for <b>iOS 17+, macOS 14+, and Android 8+</b> — pure Swift &amp; Kotlin implementations of Shadowsocks 2022, Trojan, and VLESS; split-routing rules with SNI sniffing &amp; Fake-IP DNS; a live 50 MB memory gauge; Apple Shortcuts &amp; Android Quick Settings Tile; and a built-in CLI + MCP server for Claude Code &amp; Codex.</h3>
+<h3 align="center">A fast, calm, native VPN client for <b>iOS 17+, macOS 14+, and Android 10+</b> — true L3 <code>hev-socks5-tunnel</code> on all three platforms, pure Swift &amp; Kotlin SS2022 / Trojan / VLESS, split-routing rules with SNI &amp; Fake-IP DNS, Apple-grade zero-friction UX, and a built-in CLI + MCP server for Claude Code &amp; Codex.</h3>
 
 <p align="center">
   <a href="#why-superv"><b>Why SuperV</b></a> ·
-  <a href="#whats-in-v050"><b>Features</b></a> ·
+  <a href="#whats-in-v060"><b>Features</b></a> ·
   <a href="#how-traffic-flows"><b>Architecture</b></a> ·
   <a href="#cli--mcp-server-for-developers--ai-agents"><b>CLI &amp; MCP</b></a> ·
   <a href="#build--run"><b>Build &amp; Run</b></a> ·
@@ -32,26 +32,26 @@
 
 ## Why SuperV?
 
-Most open-source proxy apps embed a heavy Go or Rust runtime inside a VPN extension. On **iOS**, Apple enforces a strict **50 MB memory cap** — one GC spike or connection burst and iOS silently kills your VPN.
+Most open-source proxy apps embed a heavy Go or Rust runtime inside a VPN extension — and look like a cramped network-debug dashboard. On **iOS**, Apple enforces a strict **50 MB memory cap**; on **Android**, lightweight apps often skip full-tunnel L3 `tun2socks`, leaving raw TCP/UDP apps broken.
 
-**SuperV stays 100% native on every platform** — **Swift + SwiftUI** on iOS/macOS (paired only with tiny C `hev-socks5-tunnel`) and **Kotlin + Jetpack Compose + `VpnService`** on Android — focusing on the developer features other clients ignore:
-- **Zero Go / Zero Rust bloat across all 3 platforms**: Clean, readable Swift & Kotlin from UI to cryptography, running on **iOS 17+**, **macOS 14+**, and **Android 8.0+**.
-- **Live 50 MB Memory Gauge**: See your exact tunnel RAM (`14.2 / 50 MB`), session peak, and active stream count right on the main screen — no more guessing why your VPN died in the background.
-- **Built-in Rule Explainer & Traffic Inspector**: Type any domain (or tap any connection row) to see *which exact rule* matched (`PROXY`, `DIRECT`, or `REJECT`) and override it in one click.
+**SuperV stays 100% native on every platform** — **Swift + SwiftUI** on iOS/macOS and **Kotlin + Jetpack Compose + `VpnService`** on Android, both powered by lightweight native C **`hev-socks5-tunnel`** for true L3 full-tunnel TCP & UDP:
+- **Zero Go / Zero Rust bloat across all 3 platforms**: Clean, readable Swift & Kotlin from UI to cryptography, running on **iOS 17+**, **macOS 14+**, and **Android 10+**.
+- **Apple-Grade Calm UX (v0.6.0)**: Zero-friction cold start (auto-reads clipboard subscription URL/YAML, auto-tests latency, auto-picks the fastest node), region filter pills + automatic latency sorting, quiet inline health pill, and progressive disclosure so the Home screen stays serene.
+- **Built-in Rule Explainer & Live 50 MB Memory Telemetry**: See exact tunnel RAM (`14.2 / 50 MB`) in Diagnostics (and as a warning strip on Home only if `>= 38 MB`), or test any domain to see *which exact rule* matched (`PROXY`, `DIRECT`, or `REJECT`) and override it in one click.
 - **First VPN Client with Native CLI + MCP Server**: Script SuperV from your terminal (`superv-cli`) or let Claude Code / Codex / OpenCode diagnose blocked domains, inspect recent traffic, switch nodes, and grab proxy env vars via `superv-mcp.py`.
 
 ---
 
-## What's in v0.5.0
+## What's in v0.6.0
 
 | Category | Capabilities |
 |---|---|
-| **3-Platform Native** | **iOS 17+ & macOS 14+** (Swift/SwiftUI + `NEPacketTunnelProvider`) · **Android 8.0+** (Kotlin/Jetpack Compose + `VpnService` + Quick Settings Tile) |
+| **True L3 on All 3 Platforms** | **iOS 17+ & macOS 14+** (Swift/SwiftUI + `NEPacketTunnelProvider` + `hev-socks5-tunnel`) · **Android 10+** (Kotlin/Compose + `VpnService` + official 4-ABI `hev-socks5-tunnel.aar` v2.21.0 + Quick Settings Tile) |
+| **Apple-Grade UX** | Smart clipboard onboarding, auto-latency-test & fastest-node pick, region filter pills + latency auto-sorting, quiet inline connectivity pill + diagnostics sheet, progressive disclosure memory warning, hairline flat cards & haptics |
 | **Pure-Native Protocols** | **Shadowsocks 2022** (`2022-blake3-aes-128/256-gcm` + zero-dep `BLAKE3`), **Shadowsocks AEAD**, **Trojan (TLS + SHA-224)**, **VLESS v0 (TLS)**, **HTTP / HTTPS**, **SOCKS5** |
 | **Smart Split Routing** | Clash YAML `rules:` & Surge `[Rule]` (`DOMAIN`, `DOMAIN-SUFFIX`, `DOMAIN-KEYWORD`, `IP-CIDR`, `FINAL`), custom per-domain overrides, `Rule / Global / Direct` modes |
 | **L3 Deep Visibility** | Passive **TLS ClientHello SNI & HTTP Host sniffer**, bounded 4,096-entry **Fake-IP DNS (`198.18.0.0/15`)**, and bounded **SOCKS5 UDP ASSOCIATE** relay |
-| **Speed & Diagnostics** | Concurrent TCP latency test across all nodes, one-tap **Select Fastest Node**, live **50 MB Memory Gauge**, interactive **Rule Match Explainer** |
-| **Apple Ecosystem** | **App Intents / Siri Shortcuts** (Connect, Disconnect, Toggle, Switch Node, Set Mode), optional **iCloud Key-Value Sync**, upgraded macOS **MenuBarExtra**, App Group Widget Snapshot |
+| **OS Ecosystem** | **App Intents / Siri Shortcuts**, optional **iCloud Key-Value Sync**, upgraded macOS **MenuBarExtra**, App Group Widget Snapshot, Android **Quick Settings Tile** & `superv://` deep links |
 | **Developer Control Plane** | Loopback-only (`127.0.0.1:18891`) JSON API + zero-dep `scripts/superv-cli` + stdio MCP server `scripts/superv-mcp.py` |
 
 ---
@@ -59,11 +59,11 @@ Most open-source proxy apps embed a heavy Go or Rust runtime inside a VPN extens
 ## How Traffic Flows
 
 <p align="center">
-  <img src="assets/architecture.svg" alt="SuperV v0.4.0 Data Path and Control Plane" width="95%">
+  <img src="assets/architecture.svg" alt="SuperV v0.6.0 Data Path and Control Plane" width="95%">
 </p>
 
-- Runs **both** L7 (`127.0.0.1:18888` HTTP CONNECT) and L3 (`utun` → `hev-socks5-tunnel` → `127.0.0.1:18889` BSD SOCKS5 + UDP) so raw TCP apps that ignore system proxy settings work cleanly.
-- Selected upstream node IPv4 is excluded via a `/32` route so outbound traffic never loops back into `utun`.
+- Runs **both** L7 (`127.0.0.1:18888` HTTP CONNECT) and true L3 (`TUN` → `hev-socks5-tunnel` → `127.0.0.1:18889` SOCKS5 + UDP) across **iOS, macOS, and Android**, so raw TCP & UDP apps that ignore system proxy settings work cleanly.
+- Selected upstream node IPv4 is excluded (via `/32` route on Apple and `VpnService.protect()` + `addDisallowedApplication` on Android) so outbound traffic never loops back into TUN.
 - Read our real-world [First-Principles Postmortem](docs/tun-socks-ss2022-first-principles.md) covering every `utun`, POSIX socket, SS2022 initial-payload, and iOS Jetsam lesson.
 
 ---
@@ -104,7 +104,7 @@ Exposed tools: `superv_status`, `superv_list_nodes`, `superv_switch_node`, `supe
 
 ## Build & Run
 
-Requires **Xcode** and [`xcodegen`](https://github.com/yonaskolb/XcodeGen).
+Requires **Xcode** and [`xcodegen`](https://github.com/yonaskolb/XcodeGen) for Apple platforms, and **JDK 17+ / Android SDK 35** for Android.
 
 ```bash
 git clone https://github.com/Cooooper/SuperV.git
@@ -123,7 +123,7 @@ python3 -E -S -m unittest Tests/test_cli_mcp.py -v
 SUPERV_MAC_NOSIGN=1 ./scripts/build-mac.sh
 xcodebuild -project SuperV.xcodeproj -scheme SuperV -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 
-# 5. Test & build Android (Kotlin + Jetpack Compose + VpnService)
+# 5. Test & build Android 10+ (Kotlin + Jetpack Compose + 4-ABI hev-socks5-tunnel.aar)
 ./scripts/test-android.sh
 ./scripts/build-android.sh
 ```

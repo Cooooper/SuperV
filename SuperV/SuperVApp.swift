@@ -20,7 +20,7 @@ struct SuperVApp: App {
             CommandGroup(after: .sidebar) {
                 Button("代理") { section = .proxy }
                     .keyboardShortcut("1")
-                Button("流量") { section = .traffic }
+                Button("诊断") { section = .traffic }
                     .keyboardShortcut("2")
             }
         }

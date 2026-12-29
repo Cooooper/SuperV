@@ -25,18 +25,15 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TravelExplore
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -68,6 +65,7 @@ import dev.superv.app.core.rules.RuleAction
 import dev.superv.app.data.SuperVStore
 import dev.superv.app.ui.theme.SuperVColors
 import dev.superv.app.ui.theme.SuperVPanel
+import dev.superv.app.ui.theme.TonalPill
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -153,12 +151,20 @@ fun TrafficScreen() {
             .background(p.page)
     ) {
         TopAppBar(
-            title = { Text("流量", fontWeight = FontWeight.Bold, color = p.label) },
+            title = { Text("诊断", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = p.label) },
             windowInsets = WindowInsets(0.dp),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = p.page),
             actions = {
-                IconButton(onClick = { showRuleTester = true }) {
-                    Icon(Icons.Rounded.TravelExplore, contentDescription = "规则测试", tint = p.tint)
+                TonalPill(
+                    onClick = { showRuleTester = true },
+                    containerColor = p.tintWash,
+                    horizontalPadding = 11.dp,
+                    verticalPadding = 6.dp,
+                    modifier = Modifier.padding(end = if (traffic.isEmpty()) 12.dp else 4.dp)
+                ) {
+                    Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(15.dp), tint = p.tint)
+                    Spacer(Modifier.width(4.dp))
+                    Text("规则测试", fontSize = 12.sp, color = p.tint, fontWeight = FontWeight.SemiBold)
                 }
                 if (traffic.isNotEmpty()) {
                     IconButton(onClick = { SuperVStore.clearTraffic() }) {
@@ -170,10 +176,10 @@ fun TrafficScreen() {
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Traffic Summary Panel with 30s Dual-Line Speed Chart + 50 MB Memory Gauge
+            // 1. Live Telemetry Card (Usage + 30s Speed Chart + 50 MB Memory Gauge)
             item {
                 SuperVPanel(modifier = Modifier.fillMaxWidth()) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -209,7 +215,7 @@ fun TrafficScreen() {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(88.dp)
+                                .height(82.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(p.fill),
                             contentAlignment = Alignment.Center
@@ -225,28 +231,28 @@ fun TrafficScreen() {
                     Spacer(Modifier.height(12.dp))
 
                     Row(modifier = Modifier.fillMaxWidth()) {
-                        MetricStat("上行速度", if (metrics == null) "—" else "${formatBytes(uploadRate)}/s", p.tint, Modifier.weight(1f))
-                        MetricStat("下行速度", if (metrics == null) "—" else "${formatBytes(downloadRate)}/s", p.download, Modifier.weight(1f))
-                        MetricStat("连接请求", metrics?.connectionCount?.toString() ?: "—", null, Modifier.weight(1f), alignEnd = true)
+                        MetricStat("上行", if (metrics == null) "—" else "${formatBytes(uploadRate)}/s", p.tint, Modifier.weight(1f))
+                        MetricStat("下行", if (metrics == null) "—" else "${formatBytes(downloadRate)}/s", p.download, Modifier.weight(1f))
+                        MetricStat("连接数", metrics?.connectionCount?.toString() ?: "—", null, Modifier.weight(1f), alignEnd = true)
                     }
 
                     if (metrics != null) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(14.dp))
                         MemoryGaugeBar(
                             currentMB = metrics!!.memoryFootprintMB,
                             peakMB = metrics!!.peakMemoryMB,
                             activeStreams = metrics!!.activeStreams,
-                            label = "内存水位（50 MB 红线参考）"
+                            label = "隧道内存水位（50 MB 参考线）"
                         )
                     }
                 }
             }
 
-            // 2. Controls & Rule Explainer Entry
+            // 2. Search & Capture Toggle
             item {
                 SuperVPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, padding = 14.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("记录流量", fontSize = 15.sp, color = p.label, modifier = Modifier.weight(1f))
+                        Text("记录流量明细", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.label, modifier = Modifier.weight(1f))
                         Switch(checked = interceptEnabled, onCheckedChange = { SuperVStore.setTrafficInterceptEnabled(it) })
                     }
                     Spacer(Modifier.height(8.dp))
@@ -259,23 +265,13 @@ fun TrafficScreen() {
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { showRuleTester = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("规则命中测试器（Rule Explainer）", fontWeight = FontWeight.Medium)
-                    }
                 }
             }
 
-            // 3. Access Log Header
+            // 3. Access Log Section
             item {
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                    Text("访问记录", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.secondary)
+                    Text("最近请求", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.secondary)
                     Spacer(Modifier.weight(1f))
                     Text(filtered.size.toString(), fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = p.secondary)
                 }
@@ -297,7 +293,7 @@ fun TrafficScreen() {
                 }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item { Spacer(Modifier.height(14.dp)) }
         }
     }
 
@@ -314,6 +310,7 @@ fun TrafficScreen() {
                     onValueChange = { explainHost = it },
                     label = { Text("输入域名或 IP，例如 api.openai.com") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 val trimmed = explainHost.trim()
@@ -330,18 +327,14 @@ fun TrafficScreen() {
                         DetailLine("规则来源", decision.source)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { SuperVStore.appendCustomRule(trimmed, RuleAction.DIRECT) }, modifier = Modifier.weight(1f)) {
-                            Text("强制直连", fontSize = 12.sp)
+                        TonalPill(onClick = { SuperVStore.appendCustomRule(trimmed, RuleAction.DIRECT) }, containerColor = p.successWash, verticalPadding = 10.dp, modifier = Modifier.weight(1f)) {
+                            Text("强制直连", fontSize = 12.sp, color = p.success, fontWeight = FontWeight.SemiBold)
                         }
-                        OutlinedButton(onClick = { SuperVStore.appendCustomRule(trimmed, RuleAction.PROXY) }, modifier = Modifier.weight(1f)) {
-                            Text("强制代理", fontSize = 12.sp)
+                        TonalPill(onClick = { SuperVStore.appendCustomRule(trimmed, RuleAction.PROXY) }, containerColor = p.tintWash, verticalPadding = 10.dp, modifier = Modifier.weight(1f)) {
+                            Text("强制代理", fontSize = 12.sp, color = p.tint, fontWeight = FontWeight.SemiBold)
                         }
-                        OutlinedButton(
-                            onClick = { SuperVStore.appendCustomRule(trimmed, RuleAction.REJECT) },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = p.danger),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("强制拒绝", fontSize = 12.sp)
+                        TonalPill(onClick = { SuperVStore.appendCustomRule(trimmed, RuleAction.REJECT) }, containerColor = p.dangerWash, verticalPadding = 10.dp, modifier = Modifier.weight(1f)) {
+                            Text("强制拒绝", fontSize = 12.sp, color = p.danger, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -358,7 +351,7 @@ fun TrafficScreen() {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("流量详情", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.label)
+                Text("请求详情", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.label)
                 SuperVPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
                     DetailLine("目标", detail.host, mono = true)
                     DetailLine("端口", detail.port.toString(), mono = true)
@@ -374,18 +367,14 @@ fun TrafficScreen() {
                     detail.durationMs?.let { DetailLine("时长", formatDuration((it / 1000L).toInt()), mono = true) }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { SuperVStore.appendCustomRule(detail.host, RuleAction.DIRECT) }, modifier = Modifier.weight(1f)) {
-                        Text("加入直连", fontSize = 12.sp)
+                    TonalPill(onClick = { SuperVStore.appendCustomRule(detail.host, RuleAction.DIRECT) }, containerColor = p.successWash, verticalPadding = 10.dp, modifier = Modifier.weight(1f)) {
+                        Text("加入直连", fontSize = 12.sp, color = p.success, fontWeight = FontWeight.SemiBold)
                     }
-                    OutlinedButton(onClick = { SuperVStore.appendCustomRule(detail.host, RuleAction.PROXY) }, modifier = Modifier.weight(1f)) {
-                        Text("加入代理", fontSize = 12.sp)
+                    TonalPill(onClick = { SuperVStore.appendCustomRule(detail.host, RuleAction.PROXY) }, containerColor = p.tintWash, verticalPadding = 10.dp, modifier = Modifier.weight(1f)) {
+                        Text("加入代理", fontSize = 12.sp, color = p.tint, fontWeight = FontWeight.SemiBold)
                     }
-                    OutlinedButton(
-                        onClick = { SuperVStore.appendCustomRule(detail.host, RuleAction.REJECT) },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = p.danger),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("加入拒绝", fontSize = 12.sp)
+                    TonalPill(onClick = { SuperVStore.appendCustomRule(detail.host, RuleAction.REJECT) }, containerColor = p.dangerWash, verticalPadding = 10.dp, modifier = Modifier.weight(1f)) {
+                        Text("加入拒绝", fontSize = 12.sp, color = p.danger, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -509,7 +498,7 @@ private fun SpeedChart(
     downloadColor: Color,
     gridColor: Color
 ) {
-    Canvas(modifier = Modifier.fillMaxWidth().height(88.dp)) {
+    Canvas(modifier = Modifier.fillMaxWidth().height(82.dp)) {
         val maxRate = maxOf(1024L, samples.maxOf { maxOf(it.upRate, it.downRate) })
         val minT = samples.last().timeMs - 30_000L
         val spanT = 30_000f

@@ -73,15 +73,15 @@ struct ContentView: View {
         TabView {
             ProxyView(vpn: vpn)
                 .tabItem {
-                    Label("代理", systemImage: "network")
+                    Label("代理", systemImage: "globe")
                 }
             TrafficView(vpn: vpn)
                 .tabItem {
-                    Label("流量", systemImage: "waveform.path.ecg")
+                    Label("诊断", systemImage: "chart.xyaxis.line")
                 }
             SettingsView(vpn: vpn)
                 .tabItem {
-                    Label("我的", systemImage: "person.crop.circle")
+                    Label("设置", systemImage: "slider.horizontal.3")
                 }
         }
         .supervTabBarMinimizeBehavior()
@@ -100,14 +100,14 @@ enum MacSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .proxy: return "代理"
-        case .traffic: return "流量"
+        case .traffic: return "诊断"
         }
     }
 
     var icon: String {
         switch self {
-        case .proxy: return "network"
-        case .traffic: return "waveform.path.ecg"
+        case .proxy: return "globe"
+        case .traffic: return "chart.xyaxis.line"
         }
     }
 }

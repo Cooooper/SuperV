@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" role="img" aria-label="SuperV v0.4.0 Dual-Plane & Control-Plane Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" role="img" aria-label="SuperV v0.6.0 3-Platform Dual-Plane & Control-Plane Architecture">
   <rect width="960" height="430" rx="14" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
-  <text x="480" y="36" text-anchor="middle" fill="#F8FAFC" font-family="Inter, -apple-system, sans-serif" font-size="19" font-weight="700">SuperV v0.5.0 Data Path &amp; Developer Control Plane</text>
+  <text x="480" y="36" text-anchor="middle" fill="#F8FAFC" font-family="Inter, -apple-system, sans-serif" font-size="19" font-weight="700">SuperV v0.6.0 Data Path (iOS / macOS / Android) &amp; Control Plane</text>
 
   <!-- L7 Row -->
   <rect x="34" y="60" width="892" height="106" rx="12" fill="#0F1B2D" stroke="#1E3A5F"/>
@@ -19,7 +19,7 @@
   <text x="509" y="129" fill="#38BDF8" font-size="20" font-weight="700">→</text>
 
   <rect x="534" y="98" width="370" height="52" rx="9" fill="#1A1D3D" stroke="#818CF8" stroke-opacity="0.6"/>
-  <text x="719" y="121" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600">Pure-Swift Outbound Engine</text>
+  <text x="719" y="121" text-anchor="middle" fill="#F8FAFC" font-family="'JetBrains Mono', monospace" font-size="12" font-weight="600">Native Swift &amp; Kotlin Outbound</text>
   <text x="719" y="139" text-anchor="middle" fill="#C7D2FE" font-family="'JetBrains Mono', monospace" font-size="10.5">SS2022 · AEAD · Trojan · VLESS · HTTP/S · SOCKS5</text>
 
   <!-- L3 Row -->

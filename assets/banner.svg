@@ -49,10 +49,10 @@
         Native Swift &amp; Kotlin VPN Client Across All 3 Platforms
       </text>
       <text x="0" y="148" fill="#94A3B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17">
-        Zero Go runtime. Live 50 MB memory gauge. Rule engine + SNI + Fake-IP DNS.
+        Zero Go runtime. True L3 hev-socks5-tunnel on iOS, macOS &amp; Android.
       </text>
       <text x="0" y="174" fill="#94A3B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17">
-        Pure-Swift SS2022 · Trojan · VLESS · Shortcuts · macOS CLI &amp; MCP Server.
+        Native SS2022 · Trojan · VLESS · Apple-grade UX · CLI &amp; MCP Server.
       </text>
 
       <g transform="translate(0, 206)">
@@ -82,7 +82,7 @@
       <circle cx="22" cy="20" r="5" fill="#F87171"/>
       <circle cx="40" cy="20" r="5" fill="#FBBF24"/>
       <circle cx="58" cy="20" r="5" fill="#34D399"/>
-      <text x="228" y="24" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12">SuperV v0.5.0 · 3-Platform Native Stack</text>
+      <text x="228" y="24" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace" font-size="12">SuperV v0.6.0 · 3-Platform Native Stack</text>
 
       <g transform="translate(22, 58)">
         <rect x="0" y="0" width="396" height="54" rx="10" fill="#0F172A" stroke="#1E3A5F"/>
@@ -92,7 +92,7 @@
 
       <g transform="translate(22, 124)">
         <rect x="0" y="0" width="396" height="54" rx="10" fill="#0F172A" stroke="#1E3A5F"/>
-        <text x="16" y="22" fill="#34D399" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12" font-weight="700">Pure-Swift Multi-Protocol Outbound</text>
+        <text x="16" y="22" fill="#34D399" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12" font-weight="700">Native Swift &amp; Kotlin Protocol Stack</text>
         <text x="16" y="41" fill="#CBD5E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11.5">SS2022 · AEAD · Trojan · VLESS · SOCKS5</text>
       </g>
 
@@ -109,7 +109,7 @@
 
         <rect x="204" y="0" width="192" height="44" rx="10" fill="#0B2A24" stroke="#34D399" stroke-opacity="0.4"/>
         <text x="300" y="20" text-anchor="middle" fill="#6EE7B7" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="700">Zero Go / Rust</text>
-        <text x="300" y="36" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5">100% Readable Swift</text>
+        <text x="300" y="36" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5">Native Swift &amp; Kotlin</text>
       </g>
     </g>
     

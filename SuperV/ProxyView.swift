@@ -1,44 +1,69 @@
 import SwiftUI
 #if os(macOS)
+import AppKit
 import UniformTypeIdentifiers
+#else
+import UIKit
 #endif
 
 struct ProxyView: View {
     @ObservedObject var vpn: VPNManager
     @State private var showSubscriptions = false
+    @State private var showConnectivitySheet = false
     @State private var showAddSheet = false
     @State private var showPasteSheet = false
+    @State private var showSubscriptionPasteSheet = false
     @State private var draftName = ""
     @State private var draftURL = ""
     @State private var pasteText = ""
+    @State private var selectedRegion = "全部"
     #if os(macOS)
     @State private var nodeQuery = ""
     @State private var importsFile = false
     @State private var subscriptionToDelete: SubscriptionProfile?
+    #endif
+
+    private var regionLabels: [String] {
+        var seen = Set<String>()
+        var regions: [String] = []
+        for node in vpn.nodes {
+            let r = Self.inferRegionGroup(node.name)
+            if seen.insert(r).inserted { regions.append(r) }
+        }
+        return regions.count >= 2 ? (["全部"] + regions) : []
+    }
 
     private var visibleNodes: [ProxyNode] {
+        var base = vpn.nodes
+        if selectedRegion != "全部", !regionLabels.isEmpty {
+            base = base.filter { Self.inferRegionGroup($0.name) == selectedRegion }
+        }
+        #if os(macOS)
         let query = nodeQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return vpn.nodes }
-        return vpn.nodes.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        if !query.isEmpty {
+            base = base.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        }
+        #endif
+        return base.sorted { lhs, rhs in
+            let l = vpn.nodeLatencies[lhs.id]
+            let r = vpn.nodeLatencies[rhs.id]
+            let lRank = (l ?? 0) > 0 ? 0 : (l == nil ? 1 : 2)
+            let rRank = (r ?? 0) > 0 ? 0 : (r == nil ? 1 : 2)
+            if lRank != rRank { return lRank < rRank }
+            return (l ?? Int.max) < (r ?? Int.max)
+        }
     }
-    #else
-    private var visibleNodes: [ProxyNode] { vpn.nodes }
-    #endif
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    #if os(macOS)
-                    HStack(alignment: .top, spacing: 12) {
-                        connectionPanel.frame(maxWidth: .infinity)
-                        connectivityPanel.frame(maxWidth: .infinity)
+                    if vpn.nodes.isEmpty && !vpn.isLoadingSubscription {
+                        onboardingPanel
+                    } else {
+                        connectionPanel
+                        nodeGrid
                     }
-                    #else
-                    connectionPanel
-                    connectivityPanel
-                    #endif
-                    nodeGrid
                     if let error = vpn.lastError, !error.isEmpty {
                         Label(error, systemImage: "exclamationmark.circle")
                             .font(.footnote)
@@ -57,7 +82,7 @@ struct ProxyView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(SuperVTheme.page.ignoresSafeArea())
-            .navigationTitle("代理")
+            .navigationTitle("SuperV")
             .supervLargeNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: SuperVToolbar.trailing) {
@@ -76,6 +101,8 @@ struct ProxyView: View {
                 }
             }
             .sheet(isPresented: $showSubscriptions) { subscriptionSheet }
+            .sheet(isPresented: $showConnectivitySheet) { connectivitySheet }
+            .sheet(isPresented: $showPasteSheet) { pasteConfigSheet }
             .task {
                 while !Task.isCancelled {
                     if vpn.status == .connected || vpn.status == .reasserting {
@@ -87,31 +114,168 @@ struct ProxyView: View {
         }
     }
 
+    private func triggerHaptic(_ style: Int = 0) {
+        #if os(iOS)
+        let generator = UIImpactFeedbackGenerator(style: style == 0 ? .light : .medium)
+        generator.impactOccurred()
+        #endif
+    }
+
+    private func autoProbeAndSelectFastest() {
+        Task {
+            guard !vpn.nodes.isEmpty else { return }
+            await vpn.testAllNodesLatency()
+            vpn.selectFastestNode()
+        }
+    }
+
+    private func smartImportFromClipboard() {
+        let clip: String = {
+            #if os(iOS)
+            return UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            #else
+            return NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            #endif
+        }()
+        if clip.hasPrefix("http://") || clip.hasPrefix("https://") {
+            vpn.updateActiveURL(clip)
+            Task {
+                await vpn.fetchSubscription()
+                if !vpn.nodes.isEmpty {
+                    await vpn.testAllNodesLatency()
+                    vpn.selectFastestNode()
+                }
+            }
+        } else if clip.contains("proxies:") || clip.contains("[Proxy]") {
+            vpn.importSubscriptionText(clip)
+            autoProbeAndSelectFastest()
+        } else {
+            showSubscriptions = true
+        }
+    }
+
+    private var onboardingPanel: some View {
+        VStack(spacing: 14) {
+            statusBadge(connected: false)
+            Text("开始使用 SuperV")
+                .font(.system(.title2, design: .rounded, weight: .bold))
+                .foregroundStyle(SuperVTheme.label)
+            Text("导入 Clash 或 Surge 订阅，自动测速并选择最快线路")
+                .font(.footnote)
+                .foregroundStyle(SuperVTheme.secondary)
+                .multilineTextAlignment(.center)
+
+            Button {
+                triggerHaptic(1)
+                smartImportFromClipboard()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "plus.circle.fill")
+                    Text("导入订阅")
+                        .fontWeight(.semibold)
+                }
+                .foregroundStyle(SuperVTheme.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(
+                    LinearGradient(
+                        colors: [SuperVTheme.adaptive(0x3A82F6, dark: 0x4E92FA), SuperVTheme.adaptive(0x1B56C4, dark: 0x2159C8)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+
+            HStack(spacing: 10) {
+                Button("填写订阅链接") { showSubscriptions = true }
+                    .supervAction()
+                Button("粘贴配置") {
+                    pasteText = ""
+                    showPasteSheet = true
+                }
+                .supervAction()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(22)
+        .supervPanel()
+    }
+
     private var connectionPanel: some View {
         let state = ConnectState(vpn: vpn)
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(vpn.statusText)
-                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .font(.system(.title, design: .rounded, weight: .bold))
                         .foregroundStyle(SuperVTheme.label)
-                    Text(vpn.selectedNode.map { NodeDisplayName($0.name).title } ?? "未选节点")
+                    Text(vpn.selectedNode.map { NodeDisplayName($0.name).title } ?? "选择一个节点")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(state == .blocked ? SuperVTheme.warning : SuperVTheme.label)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let profile = vpn.activeSubscription {
-                        Text(profile.name)
+                        .lineLimit(1)
+                    let metaParts: [String] = {
+                        var parts: [String] = []
+                        if let node = vpn.selectedNode {
+                            parts.append(node.protocolBadge)
+                            if let ms = vpn.nodeLatencies[node.id], ms > 0 { parts.append("\(ms) ms") }
+                        }
+                        if let profile = vpn.activeSubscription { parts.append(profile.name) }
+                        return parts
+                    }()
+                    if !metaParts.isEmpty {
+                        Text(metaParts.joined(separator: " · "))
                             .font(.footnote)
                             .foregroundStyle(SuperVTheme.secondary)
+                            .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
                 statusBadge(connected: vpn.status == .connected)
             }
 
+            // Quiet inline connectivity status pill (ONLY shown when connected — zero home clutter!)
+            if vpn.status == .connected {
+                let failed = !vpn.connectivityFailedResults.isEmpty
+                let dotColor: Color = vpn.isProbingConnectivity ? SuperVTheme.tint : (failed ? SuperVTheme.warning : SuperVTheme.success)
+                let bgColor: Color = vpn.isProbingConnectivity ? SuperVTheme.fill : (failed ? SuperVTheme.warning.opacity(0.14) : SuperVTheme.successWash)
+                let label = vpn.isProbingConnectivity
+                    ? "正在检测网络连通…"
+                    : (vpn.connectivityStatusText.isEmpty ? "隧道运行中 · 点击测连通" : vpn.connectivityStatusText)
+                Button {
+                    showConnectivitySheet = true
+                    if vpn.connectivityResults.isEmpty && !vpn.isProbingConnectivity {
+                        Task { await vpn.runConnectivityProbe() }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if vpn.isProbingConnectivity {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Circle().fill(dotColor).frame(width: 7, height: 7)
+                        }
+                        Text(label)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(SuperVTheme.label)
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(SuperVTheme.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(bgColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+
             Picker("路由模式", selection: Binding(
                 get: { vpn.routingMode },
-                set: { vpn.setRoutingMode($0) }
+                set: {
+                    triggerHaptic(0)
+                    vpn.setRoutingMode($0)
+                }
             )) {
                 ForEach(RoutingMode.allCases) { mode in
                     Text(mode.displayName).tag(mode)
@@ -121,12 +285,66 @@ struct ProxyView: View {
 
             ConnectControl(vpn: vpn)
 
-            if vpn.status == .connected, let memMB = vpn.latestMemoryMB {
+            // Progressive disclosure: keep Home serene when healthy; warn only when approaching 50 MB Jetsam ceiling
+            if vpn.status == .connected, let memMB = vpn.latestMemoryMB, memMB >= 38.0 {
                 memoryGauge(currentMB: memMB, peakMB: vpn.latestPeakMemoryMB, activeStreams: vpn.latestActiveStreams)
             }
         }
         .padding(16)
         .supervPanel()
+    }
+
+    private var connectivitySheet: some View {
+        NavigationStack {
+            List {
+                if vpn.isProbingConnectivity && vpn.connectivityResults.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在探测节点与目标站点连通性…")
+                            .foregroundStyle(SuperVTheme.secondary)
+                    }
+                } else if vpn.connectivityResults.isEmpty {
+                    Text("点击右上角开始检测")
+                        .foregroundStyle(SuperVTheme.secondary)
+                } else {
+                    ForEach(vpn.connectivityResults) { item in
+                        HStack(spacing: 10) {
+                            Image(systemName: item.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                                .foregroundStyle(item.ok ? SuperVTheme.success : SuperVTheme.danger)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name).font(.subheadline.weight(.medium))
+                                Text(item.detail).font(.caption).foregroundStyle(SuperVTheme.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .supervGroupedListStyle()
+            .navigationTitle("连通性诊断")
+            .supervInlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { showConnectivitySheet = false }
+                }
+                ToolbarItem(placement: SuperVToolbar.trailing) {
+                    Button {
+                        Task { await vpn.runConnectivityProbe() }
+                    } label: {
+                        if vpn.isProbingConnectivity {
+                            ProgressView()
+                        } else {
+                            Label("重测", systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(vpn.isProbingConnectivity)
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium])
+        #else
+        .frame(minWidth: 440, minHeight: 320)
+        #endif
     }
 
     private func memoryGauge(currentMB: Double, peakMB: Double?, activeStreams: Int?) -> some View {
@@ -180,57 +398,6 @@ struct ProxyView: View {
         .accessibilityHidden(true)
     }
 
-    private var connectivityPanel: some View {
-        let failed = vpn.status == .connected && !vpn.connectivityFailedResults.isEmpty
-        let hasResult = vpn.status == .connected && !vpn.connectivityStatusText.isEmpty && !vpn.isProbingConnectivity
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text("连通测试")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(SuperVTheme.secondary)
-                Spacer(minLength: 8)
-                Button {
-                    Task { await vpn.runConnectivityProbe() }
-                } label: {
-                    Label("测试连通", systemImage: "arrow.clockwise")
-                        .font(.caption.weight(.semibold))
-                        #if os(iOS)
-                        .frame(minHeight: 36)
-                        #endif
-                }
-                .supervAction()
-                .disabled(vpn.status != .connected || vpn.isProbingConnectivity)
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if vpn.isProbingConnectivity {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: hasResult ? (failed ? "exclamationmark.circle" : "checkmark.circle.fill") : "point.3.connected.trianglepath.dotted")
-                        .foregroundStyle(hasResult ? (failed ? SuperVTheme.danger : SuperVTheme.success) : SuperVTheme.secondary)
-                        .accessibilityHidden(true)
-                }
-                Text(hasResult || vpn.isProbingConnectivity ? vpn.connectivityStatusText : (vpn.status == .connected ? "等待连通结果" : "连接后可测试"))
-                    .font(.headline)
-                    .foregroundStyle(SuperVTheme.label)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if failed && !vpn.isProbingConnectivity {
-                Divider().padding(.vertical, 4)
-                ForEach(vpn.connectivityFailedResults) { item in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.name).font(.subheadline.weight(.medium))
-                        Text(item.detail).font(.footnote).foregroundStyle(SuperVTheme.secondary)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .supervPanel()
-    }
-
     private var nodeGrid: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -278,6 +445,29 @@ struct ProxyView: View {
             .padding(.horizontal, 3)
             .accessibilityAddTraits(.isHeader)
 
+            if !regionLabels.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(regionLabels, id: \.self) { region in
+                            let active = region == selectedRegion
+                            Button {
+                                triggerHaptic(0)
+                                selectedRegion = region
+                            } label: {
+                                Text(region)
+                                    .font(.caption.weight(active ? .semibold : .medium))
+                                    .foregroundStyle(active ? Color.white : SuperVTheme.secondary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(active ? SuperVTheme.tint : SuperVTheme.fill, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
+            }
+
             if vpn.isLoadingSubscription {
                 ProgressView("正在拉取订阅…")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -311,6 +501,7 @@ struct ProxyView: View {
         let latency = vpn.nodeLatencies[node.id]
         let shape = RoundedRectangle(cornerRadius: 15)
         return Button {
+            triggerHaptic(0)
             vpn.selectNode(node.id)
         } label: {
             VStack(alignment: .leading, spacing: 4) {
@@ -464,6 +655,7 @@ struct ProxyView: View {
                                 await vpn.fetchSubscription()
                                 if vpn.lastError == nil {
                                     showSubscriptions = false
+                                    autoProbeAndSelectFastest()
                                 }
                             }
                         } label: {
@@ -483,7 +675,7 @@ struct ProxyView: View {
 
                         Button {
                             pasteText = ""
-                            showPasteSheet = true
+                            showSubscriptionPasteSheet = true
                         } label: {
                             Label("粘贴配置导入", systemImage: "doc.on.clipboard")
                         }
@@ -514,7 +706,7 @@ struct ProxyView: View {
             .navigationTitle("订阅")
             .supervInlineNavigationTitle()
             .sheet(isPresented: $showAddSheet) { addSubscriptionSheet }
-            .sheet(isPresented: $showPasteSheet) { pasteConfigSheet }
+            .sheet(isPresented: $showSubscriptionPasteSheet) { pasteConfigSheet }
             #if os(macOS)
             .fileImporter(isPresented: $importsFile, allowedContentTypes: [.data]) { result in
                 switch result {
@@ -591,14 +783,19 @@ struct ProxyView: View {
             .supervInlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showPasteSheet = false }
+                    Button("取消") {
+                        showPasteSheet = false
+                        showSubscriptionPasteSheet = false
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("导入") {
                         vpn.importSubscriptionText(pasteText)
                         showPasteSheet = false
+                        showSubscriptionPasteSheet = false
                         if vpn.lastError == nil {
                             showSubscriptions = false
+                            autoProbeAndSelectFastest()
                         }
                     }
                     .disabled(pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -637,7 +834,13 @@ struct ProxyView: View {
                             url: url
                         )
                         showAddSheet = false
-                        Task { await vpn.fetchSubscription() }
+                        Task {
+                            await vpn.fetchSubscription()
+                            if vpn.lastError == nil {
+                                showSubscriptions = false
+                                autoProbeAndSelectFastest()
+                            }
+                        }
                     }
                     .disabled(draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -648,6 +851,18 @@ struct ProxyView: View {
         #else
         .frame(minWidth: 460, minHeight: 220)
         #endif
+    }
+
+    private static func inferRegionGroup(_ name: String) -> String {
+        let lower = name.lowercased()
+        if name.contains("香港") || name.contains("🇭🇰") || lower.contains("hk") || lower.contains("hong kong") { return "香港" }
+        if name.contains("日本") || name.contains("东京") || name.contains("大阪") || name.contains("🇯🇵") || lower.contains("jp") || lower.contains("tokyo") { return "日本" }
+        if name.contains("新加坡") || name.contains("狮城") || name.contains("🇸🇬") || lower.contains("sg") || lower.contains("singapore") { return "新加坡" }
+        if name.contains("美国") || name.contains("美西") || name.contains("洛杉矶") || name.contains("🇺🇸") || lower.contains("us") || lower.contains("united states") { return "美国" }
+        if name.contains("台湾") || name.contains("台北") || name.contains("🇹🇼") || lower.contains("tw") || lower.contains("taiwan") { return "台湾" }
+        if name.contains("韩国") || name.contains("首尔") || name.contains("🇰🇷") || lower.contains("kr") { return "韩国" }
+        if name.contains("英国") || name.contains("伦敦") || name.contains("🇬🇧") || lower.contains("uk") { return "英国" }
+        return "其他"
     }
 
     private func subtitle(for profile: SubscriptionProfile) -> String {
@@ -783,6 +998,9 @@ private struct ConnectControl: View {
         let state = ConnectState(vpn: vpn)
         let palette = state.palette
         Button {
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            #endif
             Task { await vpn.toggle() }
         } label: {
             ConnectLabel(state: state, palette: palette)
