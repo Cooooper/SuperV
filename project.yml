@@ -47,6 +47,8 @@ targets:
     dependencies:
       - target: PacketTunnel
         embed: true
+      - target: SuperVWidget
+        embed: true
     info:
       path: SuperV/Info.plist
       properties:
@@ -97,6 +99,36 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+
+  SuperVWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SuperVWidget
+      - path: Shared/AppGroup.swift
+      - path: Shared/CloudSync.swift
+      - path: Shared/ProxyNode.swift
+      - path: Shared/RoutingRule.swift
+      - path: Shared/SubscriptionProfile.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app.Widget
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        CODE_SIGN_ENTITLEMENTS: SuperVWidget/SuperVWidget.entitlements
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        INFOPLIST_KEY_CFBundleDisplayName: SuperV 小组件
+    entitlements:
+      path: SuperVWidget/SuperVWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.superv.app
+    info:
+      path: SuperVWidget/Info.plist
+      properties:
+        CFBundleDisplayName: SuperV 小组件
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
   SuperVMac:
     type: application
@@ -194,6 +226,7 @@ schemes:
       targets:
         SuperV: all
         PacketTunnel: all
+        SuperVWidget: all
     run:
       config: Debug
   SuperVMac:

@@ -2,6 +2,9 @@ import Foundation
 import NetworkExtension
 import Network
 import Combine
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 struct ConnectivityProbeResult: Identifiable, Equatable {
     var id: String { name }
@@ -1096,6 +1099,9 @@ final class VPNManager: ObservableObject {
                 activeStreams: latestActiveStreams
             )
         )
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
     }
 
     private func providerResponse<Response: Decodable>(to message: String) async -> Response? {

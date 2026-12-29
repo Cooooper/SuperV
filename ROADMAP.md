@@ -7,7 +7,7 @@
 - **Split Routing & Sniffing**: Clash YAML `rules:` & Surge `[Rule]` parser (`DOMAIN`, `DOMAIN-SUFFIX`, `DOMAIN-KEYWORD`, `IP-CIDR`, `FINAL`), custom per-domain overrides, `Rule / Global / Direct` modes, and passive **TLS ClientHello SNI & HTTP Host sniffer**
 - **Fake-IP DNS & UDP Relay**: Bounded 4,096-entry LRU Fake-IP pool (`198.18.0.0/15`), RFC 1035 DNS A-record synthesizer, and bounded SOCKS5 `UDP ASSOCIATE` relay
 - **Anti-Jetsam Observability**: Live **50 MB Memory Gauge** (`current / peak / active streams`), interactive **Rule Match Explainer**, and 1-click traffic rule overrides
-- **OS Ecosystem Integration**: iOS/macOS **App Intents / Siri Shortcuts**, optional **iCloud Key-Value Sync**, App Group **Widget Snapshot**, and Android **Quick Settings Tile** + `superv://` deep links
+- **OS Ecosystem Integration**: iOS/macOS **App Intents / Siri Shortcuts**, native **iOS 17+ WidgetKit Home Screen & Lock Screen Widgets (`SuperVWidget`)**, optional **iCloud Key-Value Sync**, and Android **Quick Settings Tile** + `superv://` deep links
 - **Developer & AI Agent Control Plane**: macOS loopback-only (`127.0.0.1:18891`) JSON HTTP API + zero-dep `superv-cli` + native stdio **MCP Server** (`superv-mcp.py`)
 
 ## Planned (v0.7.0+)

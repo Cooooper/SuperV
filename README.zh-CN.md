@@ -55,7 +55,7 @@
 | **纯原生协议栈** | **Shadowsocks 2022**（`2022-blake3-aes-128/256-gcm` + 零依赖 `BLAKE3`）、**Shadowsocks AEAD**、**Trojan（TLS + SHA-224）**、**VLESS v0（TLS）**、**HTTP / HTTPS**、**SOCKS5** |
 | **规则分流引擎** | 自动解析 Clash YAML `rules:` 与 Surge `[Rule]`（`DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`IP-CIDR`、`FINAL`），支持自定义高优先级覆写规则及「规则 / 全局 / 直连」三模式热切换 |
 | **L3 嗅探与 Fake-IP** | 被动 **TLS ClientHello SNI & HTTP Host 嗅探**、有界 4,096 条 LRU **Fake-IP DNS（`198.18.0.0/15`）**、有界 **SOCKS5 UDP ASSOCIATE** 转发 |
-| **系统生态原生** | iOS/macOS **App Intents / Siri 快捷指令**、可选 **iCloud 同步**、macOS 菜单栏控制；Android **下拉快捷磁贴**与 `superv://` 深度链接 |
+| **系统生态原生** | iOS/macOS **App Intents / Siri 快捷指令**、原生 **iOS 17+ 桌面与锁屏小组件（`SuperVWidget`）**、可选 **iCloud 同步**、macOS 菜单栏控制；Android **下拉快捷磁贴**与 `superv://` 深度链接 |
 | **开发者 CLI + MCP** | 本机回环 API（`127.0.0.1:18891`）+ Python 标准库 `scripts/superv-cli` + `scripts/superv-mcp.py` |
 
 ---

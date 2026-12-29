@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		05E2827D3B915592616A2111 /* SubscriptionProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AC835DCAAB0BFBB9FC27B54 /* SubscriptionProfile.swift */; };
 		0718976A913261C0DD8AA98A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 311324C843AC79B6C1DD9478 /* SettingsView.swift */; };
 		07BE3A19A2A7F49394C299FC /* Shadowsocks2022.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0DDA0B6D63FBD86EF3F3AC4 /* Shadowsocks2022.swift */; };
 		0944110A505FF97B13F7443A /* SuperVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C1E95D02C1B399F17D6D755 /* SuperVApp.swift */; };
@@ -16,6 +17,7 @@
 		0C5824D00717845E39F58AB5 /* Trojan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E78BF46EC9D829860537C23 /* Trojan.swift */; };
 		119E46EC240395144A6D4661 /* PacketTunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A79FA93C4B991F8869C59E30 /* PacketTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		148D1352185775C26DF40863 /* SuperVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C1E95D02C1B399F17D6D755 /* SuperVApp.swift */; };
+		16D3847D04F5E5ED5398B390 /* SuperVWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1BA264BA682413D4BC07D5DF /* SuperVWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		180C580AC736E5F912EC7755 /* FakeIPDNS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE06FAD7AD40A4D6705747B /* FakeIPDNS.swift */; };
 		217F809D78A9C1D346B9EA7E /* LocalSOCKS5Server.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07F885885B2568AB4DA6D24 /* LocalSOCKS5Server.swift */; };
 		238ECD1DD649BBAE658D9C51 /* SNISniffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4302F6324CCD195649474594 /* SNISniffer.swift */; };
@@ -38,6 +40,7 @@
 		53BA5B825BEB4231566DF7C7 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A76F973A4B86F9C11B89CD0 /* PacketTunnelProvider.swift */; };
 		53BB13864E16B760BCEA9AB0 /* SubscriptionParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17F382759AF383AE98D3104C /* SubscriptionParser.swift */; };
 		551B4279BDA59B29A68066F7 /* ToastBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D371EA5AF6F7AD0C91579414 /* ToastBanner.swift */; };
+		568BCF6820FC3EAFC6B4B320 /* SuperVWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE85CA9FBE4B69545BE94014 /* SuperVWidget.swift */; };
 		58EE5B97602FBF8F6C151AB3 /* LocalSOCKS5Server.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07F885885B2568AB4DA6D24 /* LocalSOCKS5Server.swift */; };
 		5E2D1D028BA6FC5BA90ADBE8 /* ClashSubscriptionParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1201C57366C7687087771F /* ClashSubscriptionParser.swift */; };
 		5E53A0242E4E37F8B3017DD2 /* SubscriptionParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17F382759AF383AE98D3104C /* SubscriptionParser.swift */; };
@@ -55,12 +58,15 @@
 		7FE32F8F1C8B003CA27BC5EA /* ProxyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE0EB9D45B41945D007C0226 /* ProxyView.swift */; };
 		82D886095FDE054D47AB336C /* ClashSubscriptionParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1201C57366C7687087771F /* ClashSubscriptionParser.swift */; };
 		87CFCCB8CCE0626B17F7D026 /* SubscriptionProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AC835DCAAB0BFBB9FC27B54 /* SubscriptionProfile.swift */; };
+		8D114E7F7646473BE675CF9A /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686A1974DCCE5E45668F2AAD /* CloudSync.swift */; };
 		8EE380D41DEE022FD3F71956 /* PosixTCP.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9AA7CF3543751A6E93757B4 /* PosixTCP.swift */; };
 		91276A02A24896F6460DFD06 /* ProxyNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = E73DF7C40C1E25B8CF385619 /* ProxyNode.swift */; };
 		94A2FDFFAFB1F886C7983547 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 311324C843AC79B6C1DD9478 /* SettingsView.swift */; };
 		97D2413017E7CFE67AD45F3D /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F0BA333E443501AD151FEF /* ContentView.swift */; };
 		998EE5AB20F887821CB1F707 /* SubscriptionParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17F382759AF383AE98D3104C /* SubscriptionParser.swift */; };
 		9B377E3FD9E803E9BC770168 /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37CC47E33B85632A4206454F /* AppGroup.swift */; };
+		9CF0237B858173BB6D286DB9 /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37CC47E33B85632A4206454F /* AppGroup.swift */; };
+		A33A4F2710E39DAAD01EEA7D /* ProxyNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = E73DF7C40C1E25B8CF385619 /* ProxyNode.swift */; };
 		A4F1E2551DA70041101073A2 /* Trojan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E78BF46EC9D829860537C23 /* Trojan.swift */; };
 		A9862177963970BC7F2DDFE5 /* ClashSubscriptionParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1201C57366C7687087771F /* ClashSubscriptionParser.swift */; };
 		AC4E92BBF25AEAFA8AD9264F /* VLESS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17EA07E8E3C9CD8106A68C62 /* VLESS.swift */; };
@@ -96,6 +102,7 @@
 		EDB911CBF6CC441313A893B9 /* VPNManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 739B3A788A6B5EC37439D863 /* VPNManager.swift */; };
 		EF168D0232EB37C03D105D0D /* TunnelForwardingConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA75139D69132BF289BDD07E /* TunnelForwardingConfiguration.swift */; };
 		F4319FC2D623B439B0569B3B /* UpstreamBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24A1E6C6C7E55CB6647DD56C /* UpstreamBridge.swift */; };
+		F52B4736DF98D62D9338B2CA /* RoutingRule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9203EFE3E355DDFDD6095E97 /* RoutingRule.swift */; };
 		F6A206D5C57BED84463A184D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 390E0ECD6327C286247219EE /* Assets.xcassets */; };
 		FABB2739A64F3EB690FF114C /* LocalControlServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31A790A25246BFF7DD86D48D /* LocalControlServer.swift */; };
 		FB1E32CBB240FD714D56BB12 /* UDPRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E28C5AAF0AD909410775778 /* UDPRelay.swift */; };
@@ -103,6 +110,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		162461FF65BA8654914BAC9E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 689DCD2B92C1968805BA6A8A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E46971BAA198A8453EDD65A8;
+			remoteInfo = SuperVWidget;
+		};
 		3392345C95CEDA687B229E03 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 689DCD2B92C1968805BA6A8A /* Project object */;
@@ -138,6 +152,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				119E46EC240395144A6D4661 /* PacketTunnel.appex in Embed Foundation Extensions */,
+				16D3847D04F5E5ED5398B390 /* SuperVWidget.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -151,6 +166,7 @@
 		17F382759AF383AE98D3104C /* SubscriptionParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionParser.swift; sourceTree = "<group>"; };
 		19BAA8B656C98DCCC0F5675D /* PacketFlowHevBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketFlowHevBridge.swift; sourceTree = "<group>"; };
 		1AC835DCAAB0BFBB9FC27B54 /* SubscriptionProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionProfile.swift; sourceTree = "<group>"; };
+		1BA264BA682413D4BC07D5DF /* SuperVWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = SuperVWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		1D0CC3A584FE02B31313AFB2 /* PacketTunnelMac.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PacketTunnelMac.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		24A1E6C6C7E55CB6647DD56C /* UpstreamBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpstreamBridge.swift; sourceTree = "<group>"; };
 		265E2AE043675AF28C94BA5B /* Blake3.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Blake3.swift; sourceTree = "<group>"; };
@@ -164,6 +180,7 @@
 		4302F6324CCD195649474594 /* SNISniffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SNISniffer.swift; sourceTree = "<group>"; };
 		4694997B81E5E8083ED61125 /* TunnelProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelProbe.swift; sourceTree = "<group>"; };
 		4E78BF46EC9D829860537C23 /* Trojan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Trojan.swift; sourceTree = "<group>"; };
+		54099C38B90E643386CB89C5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		54A15A26959FA82BE3F87FBF /* PlatformUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformUI.swift; sourceTree = "<group>"; };
 		5C1ED0B76DE0EA7119ACBA61 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		605E29D835F5056CB6FF7365 /* TrafficView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrafficView.swift; sourceTree = "<group>"; };
@@ -192,8 +209,10 @@
 		D371EA5AF6F7AD0C91579414 /* ToastBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToastBanner.swift; sourceTree = "<group>"; };
 		D527DCDF41D9238672E967C9 /* LocalHTTPProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalHTTPProxy.swift; sourceTree = "<group>"; };
 		D9AA7CF3543751A6E93757B4 /* PosixTCP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosixTCP.swift; sourceTree = "<group>"; };
+		E377B94BC3A2BDEB86C472C8 /* SuperVWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SuperVWidget.entitlements; sourceTree = "<group>"; };
 		E73DF7C40C1E25B8CF385619 /* ProxyNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxyNode.swift; sourceTree = "<group>"; };
 		E9F4DD0B0F3A9BE479C8503D /* SuperVMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SuperVMac.entitlements; sourceTree = "<group>"; };
+		EE85CA9FBE4B69545BE94014 /* SuperVWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuperVWidget.swift; sourceTree = "<group>"; };
 		EF51D84A8FEFF770374C75F3 /* Info-macOS.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "Info-macOS.plist"; sourceTree = "<group>"; };
 		F4F0BA333E443501AD151FEF /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		F5088E57DC1DF33AC4D5681F /* GlassChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassChrome.swift; sourceTree = "<group>"; };
@@ -226,8 +245,19 @@
 				C04D25F9C3A5362F3B4C0685 /* PacketTunnel */,
 				95EA2A9406ACDD84FCB7C19B /* Shared */,
 				DE664D329B2CACB83FB5984E /* SuperV */,
+				1E2D1CC15979E6BD3FB31F95 /* SuperVWidget */,
 				6EB5E15FDC9CAD6431120018 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		1E2D1CC15979E6BD3FB31F95 /* SuperVWidget */ = {
+			isa = PBXGroup;
+			children = (
+				54099C38B90E643386CB89C5 /* Info.plist */,
+				E377B94BC3A2BDEB86C472C8 /* SuperVWidget.entitlements */,
+				EE85CA9FBE4B69545BE94014 /* SuperVWidget.swift */,
+			);
+			path = SuperVWidget;
 			sourceTree = "<group>";
 		};
 		6EB5E15FDC9CAD6431120018 /* Products */ = {
@@ -237,6 +267,7 @@
 				1D0CC3A584FE02B31313AFB2 /* PacketTunnelMac.appex */,
 				AB55843789B9676E2BF6146F /* SuperV.app */,
 				BBA5F331BDCFC768D5E0D9F2 /* SuperVMac.app */,
+				1BA264BA682413D4BC07D5DF /* SuperVWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -358,6 +389,21 @@
 			productReference = A79FA93C4B991F8869C59E30 /* PacketTunnel.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		E46971BAA198A8453EDD65A8 /* SuperVWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 885105EC5CBBC58719A36131 /* Build configuration list for PBXNativeTarget "SuperVWidget" */;
+			buildPhases = (
+				98DABCCDF7C660646C84F19B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SuperVWidget;
+			productName = SuperVWidget;
+			productReference = 1BA264BA682413D4BC07D5DF /* SuperVWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		E52A61697CD8DB4BA0540946 /* SuperVMac */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 56230DB33409867F94A836D1 /* Build configuration list for PBXNativeTarget "SuperVMac" */;
@@ -388,6 +434,7 @@
 			);
 			dependencies = (
 				58B11478DF46B169EE7481C3 /* PBXTargetDependency */,
+				0DFDA9E5F08DEC301233D625 /* PBXTargetDependency */,
 			);
 			name = SuperV;
 			productName = SuperV;
@@ -408,6 +455,10 @@
 						ProvisioningStyle = Automatic;
 					};
 					AF40B53A81E7094B28EC2F24 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					E46971BAA198A8453EDD65A8 = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
@@ -440,6 +491,7 @@
 				7625D2AF8143F9DD752C5E2C /* PacketTunnelMac */,
 				E5779D9CCA1A49C6490EE516 /* SuperV */,
 				E52A61697CD8DB4BA0540946 /* SuperVMac */,
+				E46971BAA198A8453EDD65A8 /* SuperVWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -553,6 +605,19 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		98DABCCDF7C660646C84F19B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9CF0237B858173BB6D286DB9 /* AppGroup.swift in Sources */,
+				8D114E7F7646473BE675CF9A /* CloudSync.swift in Sources */,
+				A33A4F2710E39DAAD01EEA7D /* ProxyNode.swift in Sources */,
+				F52B4736DF98D62D9338B2CA /* RoutingRule.swift in Sources */,
+				05E2827D3B915592616A2111 /* SubscriptionProfile.swift in Sources */,
+				568BCF6820FC3EAFC6B4B320 /* SuperVWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D3258479669C9BECCA7A0C8C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -582,6 +647,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		0DFDA9E5F08DEC301233D625 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E46971BAA198A8453EDD65A8 /* SuperVWidget */;
+			targetProxy = 162461FF65BA8654914BAC9E /* PBXContainerItemProxy */;
+		};
 		4F10907EE3E3F9A61BF15C06 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 7625D2AF8143F9DD752C5E2C /* PacketTunnelMac */;
@@ -720,6 +790,26 @@
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		84C4E96046CA1FDA642BE1EC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SuperVWidget/SuperVWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = SuperVWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "SuperV 小组件";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.superv.app.Widget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -876,6 +966,26 @@
 			};
 			name = Release;
 		};
+		EEA5F615822FC28D12B493C9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SuperVWidget/SuperVWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = SuperVWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "SuperV 小组件";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.superv.app.Widget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -920,6 +1030,15 @@
 			buildConfigurations = (
 				A13A9165BCE8229F1FF536D7 /* Debug */,
 				334D11D9FFAE72987CF79834 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		885105EC5CBBC58719A36131 /* Build configuration list for PBXNativeTarget "SuperVWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EEA5F615822FC28D12B493C9 /* Debug */,
+				84C4E96046CA1FDA642BE1EC /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

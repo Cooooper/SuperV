@@ -55,7 +55,7 @@ Most open-source proxy apps embed a heavy Go or Rust runtime inside a VPN extens
 | **Pure-Native Protocols** | **Shadowsocks 2022** (`2022-blake3-aes-128/256-gcm` + zero-dep `BLAKE3`), **Shadowsocks AEAD**, **Trojan (TLS + SHA-224)**, **VLESS v0 (TLS)**, **HTTP / HTTPS**, **SOCKS5** |
 | **Smart Split Routing** | Clash YAML `rules:` & Surge `[Rule]` (`DOMAIN`, `DOMAIN-SUFFIX`, `DOMAIN-KEYWORD`, `IP-CIDR`, `FINAL`), custom per-domain overrides, `Rule / Global / Direct` modes |
 | **L3 Deep Visibility** | Passive **TLS ClientHello SNI & HTTP Host sniffer**, bounded 4,096-entry **Fake-IP DNS (`198.18.0.0/15`)**, and bounded **SOCKS5 UDP ASSOCIATE** relay |
-| **OS Ecosystem** | **App Intents / Siri Shortcuts**, optional **iCloud Key-Value Sync**, upgraded macOS **MenuBarExtra**, App Group Widget Snapshot, Android **Quick Settings Tile** & `superv://` deep links |
+| **OS Ecosystem** | **App Intents / Siri Shortcuts**, native **iOS 17+ Home & Lock Screen Widgets (`SuperVWidget`)**, optional **iCloud Key-Value Sync**, macOS **MenuBarExtra**, Android **Quick Settings Tile** & `superv://` deep links |
 | **Developer Control Plane** | Loopback-only (`127.0.0.1:18891`) JSON API + zero-dep `scripts/superv-cli` + stdio MCP server `scripts/superv-mcp.py` |
 
 ---
