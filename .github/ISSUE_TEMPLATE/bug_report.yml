@@ -1,0 +1,25 @@
+name: Bug Report
+description: Report a PacketTunnel, protocol, subscription parser, or UI bug in SuperV
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [iOS, macOS, Both]
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS & Xcode Version
+      placeholder: "macOS 15.4 / iOS 26 / Xcode 26"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce & Protocol Used
+      placeholder: "e.g. SS2022 (2022-blake3-aes-256-gcm) / AEAD / SOCKS5 — redact passwords and server IPs."
+    validations:
+      required: true

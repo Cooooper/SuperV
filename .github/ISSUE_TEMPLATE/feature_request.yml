@@ -1,0 +1,10 @@
+name: Feature Request
+description: Suggest a protocol, routing rule, or UI improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like SuperV to support?
+    validations:
+      required: true

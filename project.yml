@@ -1,0 +1,203 @@
+name: SuperV
+options:
+  bundleIdPrefix: dev.superv
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "15.0"
+  developmentLanguage: en
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+packages:
+  Tun2SocksKit:
+    path: Vendor/Tun2SocksKit
+settings:
+  base:
+    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "5.0"
+targets:
+  SuperV:
+    type: application
+    platform: iOS
+    sources:
+      - path: SuperV
+        excludes:
+          - Info-macOS.plist
+          - SuperVMac.entitlements
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        INFOPLIST_KEY_CFBundleDisplayName: SuperV
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于本机代理与 VPN
+        CODE_SIGN_ENTITLEMENTS: SuperV/SuperV.entitlements
+        CODE_SIGN_STYLE: Automatic
+    entitlements:
+      path: SuperV/SuperV.entitlements
+      properties:
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider
+        com.apple.security.application-groups:
+          - group.dev.superv.app
+    dependencies:
+      - target: PacketTunnel
+        embed: true
+    info:
+      path: SuperV/Info.plist
+      properties:
+        CFBundleDisplayName: SuperV
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.superv.app
+            CFBundleURLSchemes:
+              - superv
+        UIBackgroundModes:
+          - network-authentication
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+
+  PacketTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PacketTunnel
+        excludes:
+          - Info-macOS.plist
+          - PacketTunnelMac.entitlements
+      - path: Shared
+    dependencies:
+      - package: Tun2SocksKit
+        product: Tun2SocksKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app.PacketTunnel
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        CODE_SIGN_ENTITLEMENTS: PacketTunnel/PacketTunnel.entitlements
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        SWIFT_OBJC_BRIDGING_HEADER: PacketTunnel/PacketTunnel-Bridging-Header.h
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+    entitlements:
+      path: PacketTunnel/PacketTunnel.entitlements
+      properties:
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider
+        com.apple.security.application-groups:
+          - group.dev.superv.app
+    info:
+      path: PacketTunnel/Info.plist
+      properties:
+        CFBundleDisplayName: PacketTunnel
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+
+  SuperVMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: SuperV
+        excludes:
+          - Info.plist
+          - SuperV.entitlements
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app.mac
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        INFOPLIST_KEY_CFBundleDisplayName: SuperV
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于本机代理与 VPN
+        CODE_SIGN_ENTITLEMENTS: SuperV/SuperVMac.entitlements
+        CODE_SIGN_STYLE: Automatic
+        REGISTER_APP_GROUPS: YES
+        ENABLE_HARDENED_RUNTIME: YES
+    entitlements:
+      path: SuperV/SuperVMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-only: true
+        com.apple.security.network.client: true
+        com.apple.security.network.server: true
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider
+        com.apple.security.application-groups:
+          - group.dev.superv.app
+    dependencies:
+      - target: PacketTunnelMac
+        embed: true
+    info:
+      path: SuperV/Info-macOS.plist
+      properties:
+        CFBundleDisplayName: SuperV
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.superv.app.mac
+            CFBundleURLSchemes:
+              - superv
+        LSMinimumSystemVersion: "15.0"
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+
+  PacketTunnelMac:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: PacketTunnel
+        excludes:
+          - Info.plist
+          - PacketTunnel.entitlements
+          - PacketTunnel-Bridging-Header.h
+          - KVCSafe.h
+          - KVCSafe.m
+      - path: Shared
+    dependencies:
+      - package: Tun2SocksKit
+        product: Tun2SocksKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app.mac.PacketTunnel
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        CODE_SIGN_ENTITLEMENTS: PacketTunnel/PacketTunnelMac.entitlements
+        CODE_SIGN_STYLE: Automatic
+        REGISTER_APP_GROUPS: YES
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks"
+        ENABLE_HARDENED_RUNTIME: YES
+    entitlements:
+      path: PacketTunnel/PacketTunnelMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.network.server: true
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider
+        com.apple.security.application-groups:
+          - group.dev.superv.app
+    info:
+      path: PacketTunnel/Info-macOS.plist
+      properties:
+        CFBundleDisplayName: PacketTunnel
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+
+schemes:
+  SuperV:
+    build:
+      targets:
+        SuperV: all
+        PacketTunnel: all
+    run:
+      config: Debug
+  SuperVMac:
+    build:
+      targets:
+        SuperVMac: all
+        PacketTunnelMac: all
+    run:
+      config: Debug

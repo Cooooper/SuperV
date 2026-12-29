@@ -1,0 +1,739 @@
+import SwiftUI
+#if os(macOS)
+import UniformTypeIdentifiers
+#endif
+
+struct ProxyView: View {
+    @ObservedObject var vpn: VPNManager
+    @State private var showSubscriptions = false
+    @State private var showAddSheet = false
+    @State private var showPasteSheet = false
+    @State private var draftName = ""
+    @State private var draftURL = ""
+    @State private var pasteText = ""
+    #if os(macOS)
+    @State private var nodeQuery = ""
+    @State private var importsFile = false
+    @State private var subscriptionToDelete: SubscriptionProfile?
+
+    private var visibleNodes: [ProxyNode] {
+        let query = nodeQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return vpn.nodes }
+        return vpn.nodes.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+    #else
+    private var visibleNodes: [ProxyNode] { vpn.nodes }
+    #endif
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    #if os(macOS)
+                    HStack(alignment: .top, spacing: 12) {
+                        connectionPanel.frame(maxWidth: .infinity)
+                        connectivityPanel.frame(maxWidth: .infinity)
+                    }
+                    #else
+                    connectionPanel
+                    connectivityPanel
+                    #endif
+                    nodeGrid
+                    if let error = vpn.lastError, !error.isEmpty {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(SuperVTheme.danger)
+                            .padding(.horizontal, 4)
+                    }
+                }
+                .frame(maxWidth: 720)
+                .padding(.horizontal, 18)
+                #if os(macOS)
+                .padding(.top, 20)
+                #else
+                .padding(.top, 6)
+                #endif
+                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity)
+            }
+            .background(SuperVTheme.page.ignoresSafeArea())
+            .navigationTitle("代理")
+            .supervLargeNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: SuperVToolbar.trailing) {
+                    Button {
+                        showSubscriptions = true
+                    } label: {
+                        Label("订阅", systemImage: "rectangle.stack")
+                            .labelStyle(.titleAndIcon)
+                    }
+                }
+            }
+            .refreshable {
+                await vpn.reloadManager()
+                if vpn.status == .connected {
+                    await vpn.runConnectivityProbe()
+                }
+            }
+            .sheet(isPresented: $showSubscriptions) { subscriptionSheet }
+        }
+    }
+
+    private var connectionPanel: some View {
+        let state = ConnectState(vpn: vpn)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(vpn.statusText)
+                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .foregroundStyle(SuperVTheme.label)
+                    Text(vpn.selectedNode.map { NodeDisplayName($0.name).title } ?? "未选节点")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(state == .blocked ? SuperVTheme.warning : SuperVTheme.label)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let profile = vpn.activeSubscription {
+                        Text(profile.name)
+                            .font(.footnote)
+                            .foregroundStyle(SuperVTheme.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                statusBadge(connected: vpn.status == .connected)
+            }
+
+            ConnectControl(vpn: vpn)
+        }
+        .padding(16)
+        .supervPanel()
+    }
+
+    private func statusBadge(connected: Bool) -> some View {
+        ZStack {
+            Circle().fill(connected ? SuperVTheme.successWash : SuperVTheme.tintWash)
+            Circle()
+                .strokeBorder(connected ? SuperVTheme.successEdge : SuperVTheme.tintEdge, lineWidth: 1.5)
+                .padding(5)
+            Image(systemName: connected ? "lock.shield.fill" : "shield")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(connected ? SuperVTheme.success : SuperVTheme.tint)
+        }
+        .frame(width: 64, height: 64)
+        .accessibilityHidden(true)
+    }
+
+    private var connectivityPanel: some View {
+        let failed = vpn.status == .connected && !vpn.connectivityFailedResults.isEmpty
+        let hasResult = vpn.status == .connected && !vpn.connectivityStatusText.isEmpty && !vpn.isProbingConnectivity
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("连通测试")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SuperVTheme.secondary)
+                Spacer(minLength: 8)
+                Button {
+                    Task { await vpn.runConnectivityProbe() }
+                } label: {
+                    Label("测试连通", systemImage: "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                        #if os(iOS)
+                        .frame(minHeight: 36)
+                        #endif
+                }
+                .supervAction()
+                .disabled(vpn.status != .connected || vpn.isProbingConnectivity)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if vpn.isProbingConnectivity {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: hasResult ? (failed ? "exclamationmark.circle" : "checkmark.circle.fill") : "point.3.connected.trianglepath.dotted")
+                        .foregroundStyle(hasResult ? (failed ? SuperVTheme.danger : SuperVTheme.success) : SuperVTheme.secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(hasResult || vpn.isProbingConnectivity ? vpn.connectivityStatusText : (vpn.status == .connected ? "等待连通结果" : "连接后可测试"))
+                    .font(.headline)
+                    .foregroundStyle(SuperVTheme.label)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if failed && !vpn.isProbingConnectivity {
+                Divider().padding(.vertical, 4)
+                ForEach(vpn.connectivityFailedResults) { item in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.name).font(.subheadline.weight(.medium))
+                        Text(item.detail).font(.footnote).foregroundStyle(SuperVTheme.secondary)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .supervPanel()
+    }
+
+    private var nodeGrid: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("节点")
+                    .font(.headline)
+                Spacer()
+                #if os(macOS)
+                if !vpn.nodes.isEmpty {
+                    TextField("搜索节点", text: $nodeQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 180)
+                }
+                #endif
+                Text("\(visibleNodes.count) 个")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(SuperVTheme.secondary)
+            }
+            .padding(.horizontal, 3)
+            .accessibilityAddTraits(.isHeader)
+
+            if vpn.isLoadingSubscription {
+                ProgressView("正在拉取订阅…")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .supervPanel()
+            } else if vpn.nodes.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("暂无节点").foregroundStyle(SuperVTheme.secondary)
+                    Button("拉取当前订阅") { Task { await vpn.fetchSubscription() } }
+                        .supervAction()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .supervPanel()
+            } else if visibleNodes.isEmpty {
+                Text("没有匹配的节点")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(minimum: 0), spacing: 8), GridItem(.flexible(minimum: 0))], spacing: 8) {
+                    ForEach(visibleNodes) { node in nodeCard(node) }
+                }
+            }
+        }
+    }
+
+    private func nodeCard(_ node: ProxyNode) -> some View {
+        let selected = node.id == vpn.selectedNodeID
+        let display = NodeDisplayName(node.name)
+        let shape = RoundedRectangle(cornerRadius: 15)
+        return Button {
+            vpn.selectNode(node.id)
+        } label: {
+            HStack(spacing: 6) {
+                if let regionCode = display.regionCode {
+                    Text(regionCode)
+                        .font(.caption2.monospaced().weight(.semibold))
+                        .foregroundStyle(SuperVTheme.secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(display.title)
+                    .foregroundStyle(SuperVTheme.label)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(SuperVTheme.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .background(selected ? SuperVTheme.tintWash : SuperVTheme.row, in: shape)
+            .overlay { shape.strokeBorder(selected ? SuperVTheme.tintEdge : SuperVTheme.panelStroke) }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private struct NodeDisplayName {
+        let title: String
+        let regionCode: String?
+
+        init(_ name: String) {
+            let indicators = name.first.map { Array($0.unicodeScalars) } ?? []
+            guard indicators.count == 2, indicators.allSatisfy({ (0x1F1E6...0x1F1FF).contains($0.value) }) else {
+                title = name
+                regionCode = nil
+                return
+            }
+            let code = String(String.UnicodeScalarView(indicators.compactMap { Unicode.Scalar($0.value - 0x1F1E6 + 65) }))
+            let remaining = name.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+            title = remaining.isEmpty ? code : remaining
+            regionCode = remaining.isEmpty ? nil : code
+        }
+    }
+
+    private var subscriptionSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(vpn.subscriptions) { profile in
+                        Button {
+                            vpn.selectSubscription(profile.id)
+                            showSubscriptions = false
+                        } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: vpn.activeSubscriptionID == profile.id ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(
+                                        vpn.activeSubscriptionID == profile.id ? SuperVTheme.tint : SuperVTheme.secondary
+                                    )
+                                    .font(.title3)
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(profile.name)
+                                        .foregroundStyle(SuperVTheme.label)
+                                        .font(.body.weight(.medium))
+                                    Text(subtitle(for: profile))
+                                        .font(.footnote)
+                                        .foregroundStyle(
+                                            profile.lastError == nil ? SuperVTheme.secondary : SuperVTheme.danger
+                                        )
+                                        .lineLimit(3)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        #if os(macOS)
+                        .contextMenu {
+                            if vpn.subscriptions.count > 1 {
+                                Button("删除订阅", role: .destructive) {
+                                    subscriptionToDelete = profile
+                                }
+                            }
+                        }
+                        #else
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if vpn.subscriptions.count > 1 {
+                                Button(role: .destructive) {
+                                    vpn.deleteSubscription(profile.id)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                        #endif
+                    }
+
+                    Button {
+                        draftName = ""
+                        draftURL = ""
+                        showAddSheet = true
+                    } label: {
+                        Label("添加订阅服务", systemImage: "plus")
+                    }
+                    .foregroundStyle(SuperVTheme.tint)
+                } header: {
+                    Text("订阅服务")
+                }
+
+                if vpn.activeSubscription != nil {
+                    Section {
+                        TextField("订阅链接", text: Binding(
+                            get: { vpn.subscriptionURL },
+                            set: { vpn.updateActiveURL($0) }
+                        ), axis: .vertical)
+                        .lineLimit(3...6)
+                        .supervNeverAutocapitalize()
+                        .autocorrectionDisabled()
+                        .font(.footnote)
+
+                        Button {
+                            Task {
+                                await vpn.fetchSubscription()
+                                if vpn.lastError == nil {
+                                    showSubscriptions = false
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                if vpn.isLoadingSubscription {
+                                    ProgressView()
+                                } else {
+                                    Text("拉取并更新节点")
+                                        .fontWeight(.semibold)
+                                }
+                                Spacer()
+                            }
+                        }
+                        .foregroundStyle(SuperVTheme.tint)
+                        .disabled(vpn.isLoadingSubscription)
+
+                        Button {
+                            pasteText = ""
+                            showPasteSheet = true
+                        } label: {
+                            Label("粘贴配置导入", systemImage: "doc.on.clipboard")
+                        }
+                        .foregroundStyle(SuperVTheme.tint)
+
+                        #if os(macOS)
+                        Button {
+                            importsFile = true
+                        } label: {
+                            Label("从文件导入", systemImage: "doc")
+                        }
+                        #endif
+
+                    } header: {
+                        Text("当前：\(vpn.activeSubscription?.name ?? "")")
+                    }
+                }
+
+                if let err = vpn.lastError, !err.isEmpty {
+                    Section {
+                        Text(err)
+                            .font(.footnote)
+                            .foregroundStyle(SuperVTheme.danger)
+                    }
+                }
+            }
+            .supervGroupedListStyle()
+            .navigationTitle("订阅")
+            .supervInlineNavigationTitle()
+            .sheet(isPresented: $showAddSheet) { addSubscriptionSheet }
+            .sheet(isPresented: $showPasteSheet) { pasteConfigSheet }
+            #if os(macOS)
+            .fileImporter(isPresented: $importsFile, allowedContentTypes: [.data]) { result in
+                switch result {
+                case .success(let url): importConfigurationFile(url)
+                case .failure(let error):
+                    guard (error as NSError).code != NSUserCancelledError else { return }
+                    vpn.lastError = "打开文件失败：\(error.localizedDescription)"
+                }
+            }
+            .alert("删除订阅", isPresented: Binding(
+                get: { subscriptionToDelete != nil },
+                set: { if !$0 { subscriptionToDelete = nil } }
+            ), presenting: subscriptionToDelete) { profile in
+                Button("删除", role: .destructive) { vpn.deleteSubscription(profile.id) }
+                Button("取消", role: .cancel) {}
+            } message: { profile in
+                Text(profile.name)
+            }
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { showSubscriptions = false }
+                }
+                ToolbarItem(placement: SuperVToolbar.trailing) {
+                    if vpn.isLoadingSubscription {
+                        ProgressView()
+                    } else {
+                        Button {
+                            Task { await vpn.fetchSubscription() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .accessibilityLabel("刷新当前订阅")
+                    }
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        #else
+        .frame(minWidth: 480, minHeight: 440)
+        #endif
+    }
+
+    #if os(macOS)
+    private func importConfigurationFile(_ url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            vpn.importSubscriptionText(text)
+            if vpn.lastError == nil { showSubscriptions = false }
+        } catch {
+            vpn.lastError = "读取文件失败：\(error.localizedDescription)"
+        }
+    }
+    #endif
+
+    private var pasteConfigSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $pasteText)
+                        .frame(minHeight: 220)
+                        .font(.footnote.monospaced())
+                        .supervNeverAutocapitalize()
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Clash YAML / Surge conf")
+                }
+            }
+            .navigationTitle("粘贴配置")
+            .supervInlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showPasteSheet = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("导入") {
+                        vpn.importSubscriptionText(pasteText)
+                        showPasteSheet = false
+                        if vpn.lastError == nil {
+                            showSubscriptions = false
+                        }
+                    }
+                    .disabled(pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #else
+        .frame(minWidth: 480, minHeight: 340)
+        #endif
+    }
+
+    private var addSubscriptionSheet: some View {
+        NavigationStack {
+            Form {
+                TextField("名称", text: $draftName)
+                TextField("订阅 URL", text: $draftURL, axis: .vertical)
+                    .lineLimit(2...5)
+                    .supervNeverAutocapitalize()
+                    .autocorrectionDisabled()
+            }
+            .navigationTitle("添加订阅")
+            .supervInlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showAddSheet = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("添加") {
+                        let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let url = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !url.isEmpty else { return }
+                        vpn.addSubscription(
+                            name: name.isEmpty ? "订阅 \(vpn.subscriptions.count + 1)" : name,
+                            url: url
+                        )
+                        showAddSheet = false
+                        Task { await vpn.fetchSubscription() }
+                    }
+                    .disabled(draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium])
+        #else
+        .frame(minWidth: 460, minHeight: 220)
+        #endif
+    }
+
+    private func subtitle(for profile: SubscriptionProfile) -> String {
+        if let err = profile.lastError, !err.isEmpty {
+            return err
+        }
+        if let updated = profile.lastUpdated {
+            let f = RelativeDateTimeFormatter()
+            f.unitsStyle = .short
+            return "\(profile.usableCount) 节点 · \(f.localizedString(for: updated, relativeTo: Date()))"
+        }
+        return profile.usableCount > 0 ? "\(profile.usableCount) 节点" : "未拉取"
+    }
+}
+
+/// 主按钮的五种状态。原来只有「连接/断开连接」两种文案，
+/// 连接中时按钮既被禁用又写着「断开连接」，看起来像坏了。
+private enum ConnectState: Equatable {
+    case blocked
+    case ready
+    case starting
+    case active
+    case stopping
+
+    @MainActor
+    init(vpn: VPNManager) {
+        if vpn.isStarting {
+            self = .starting
+            return
+        }
+        switch vpn.status {
+        case .connecting, .reasserting: self = .starting
+        case .disconnecting: self = .stopping
+        case .connected: self = .active
+        default: self = vpn.selectedNode == nil ? .blocked : .ready
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .blocked: return "请先选择节点"
+        case .ready: return "连接"
+        case .starting: return "正在连接…"
+        case .active: return "断开连接"
+        case .stopping: return "正在断开…"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .blocked: return "exclamationmark.triangle.fill"
+        case .active: return "poweroff"
+        default: return "power"
+        }
+    }
+
+    var isBusy: Bool { self == .starting || self == .stopping }
+
+    var isEnabled: Bool { !isBusy && self != .blocked }
+
+    var palette: ConnectPalette {
+        switch self {
+        case .blocked: return .muted
+        case .ready: return .ready
+        case .active: return .active
+        case .starting, .stopping: return .working
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .blocked: return "在下方节点列表中选择一个节点后即可开启"
+        case .ready: return "开启代理隧道"
+        case .active: return "关闭代理隧道"
+        case .starting, .stopping: return ""
+        }
+    }
+}
+
+/// 填充色一律用饱和色而不是亮色 pastel：上面要压白字，
+/// 暗色模式若沿用 pastel 蓝绿，白字对比度会掉到 2:1 以下。
+private enum ConnectPalette {
+    case ready
+    case active
+    case working
+    case muted
+
+    var gradient: LinearGradient {
+        LinearGradient(colors: [fillTop, fillBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    var fillTop: Color {
+        switch self {
+        case .ready, .working: return SuperVTheme.adaptive(0x3D86F2, dark: 0x4E92FA)
+        case .active: return SuperVTheme.adaptive(0x1FA97C, dark: 0x17B183)
+        case .muted: return SuperVTheme.fill
+        }
+    }
+
+    var fillBottom: Color {
+        switch self {
+        case .ready, .working: return SuperVTheme.adaptive(0x1A54BE, dark: 0x2159C8)
+        case .active: return SuperVTheme.adaptive(0x0C6B4C, dark: 0x0A7355)
+        case .muted: return SuperVTheme.fill
+        }
+    }
+
+    var foreground: Color {
+        self == .muted ? SuperVTheme.secondary : SuperVTheme.onAccent
+    }
+
+    var badge: Color {
+        self == .muted ? SuperVTheme.separator.opacity(0.45) : Color.white.opacity(0.22)
+    }
+
+    var stroke: Color {
+        self == .muted ? SuperVTheme.panelStroke : Color.white.opacity(0.22)
+    }
+
+    var glow: Color {
+        switch self {
+        case .ready, .working: return SuperVTheme.tint.opacity(0.34)
+        case .active: return SuperVTheme.success.opacity(0.40)
+        case .muted: return .clear
+        }
+    }
+}
+
+private struct ConnectControl: View {
+    @ObservedObject var vpn: VPNManager
+
+    var body: some View {
+        let state = ConnectState(vpn: vpn)
+        let palette = state.palette
+        Button {
+            Task { await vpn.toggle() }
+        } label: {
+            ConnectLabel(state: state, palette: palette)
+        }
+        .buttonStyle(ConnectButtonStyle(palette: palette))
+        .disabled(!state.isEnabled)
+        .animation(.smooth(duration: 0.25), value: state)
+        .accessibilityLabel(state.title)
+        .accessibilityHint(state.hint)
+    }
+}
+
+private struct ConnectLabel: View {
+    let state: ConnectState
+    let palette: ConnectPalette
+
+    var body: some View {
+        HStack(spacing: 11) {
+            badge
+            Text(state.title)
+                .font(.system(.body, design: .rounded, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
+    }
+
+    private var badge: some View {
+        ZStack {
+            Circle().fill(palette.badge)
+            if state.isBusy {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(palette.foreground)
+            } else {
+                Image(systemName: state.icon)
+                    .font(.system(size: 15, weight: .bold))
+            }
+        }
+        .frame(width: 32, height: 32)
+        .foregroundStyle(palette.foreground)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ConnectButtonStyle: ButtonStyle {
+    let palette: ConnectPalette
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        configuration.label
+            .foregroundStyle(palette.foreground)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background(palette.gradient, in: shape)
+            .overlay { shape.strokeBorder(palette.stroke, lineWidth: 1) }
+            .shadow(
+                color: palette.glow,
+                radius: configuration.isPressed ? 5 : 14,
+                y: configuration.isPressed ? 2 : 7
+            )
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.snappy(duration: 0.2), value: configuration.isPressed)
+    }
+}
