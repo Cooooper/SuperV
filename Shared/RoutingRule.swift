@@ -30,12 +30,15 @@ enum RuleAction: String, Codable, Hashable {
     case direct = "DIRECT"
     case reject = "REJECT"
 
-    init?(policy: String) {
-        let upper = policy.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    init?(policy: String, groupActions: [String: RuleAction] = [:]) {
+        let trimmed = policy.trimmingCharacters(in: .whitespacesAndNewlines)
+        let upper = trimmed.uppercased()
         if upper == "DIRECT" {
             self = .direct
         } else if upper == "REJECT" || upper == "REJECT-TINYGIF" || upper == "REJECT-DROP" {
             self = .reject
+        } else if let mapped = groupActions[trimmed] ?? groupActions[upper] {
+            self = mapped
         } else if !upper.isEmpty {
             // Any proxy group / node policy name routes through the selected outbound node.
             self = .proxy
@@ -234,6 +237,7 @@ final class RuleEngine {
     // MARK: - Rule Parsing
 
     static func parseClashRules(yaml text: String) -> [RoutingRule] {
+        let groupActions = parseClashProxyGroupActions(yaml: text)
         let lines = text.components(separatedBy: .newlines)
         var inRules = false
         var rules: [RoutingRule] = []
@@ -246,15 +250,185 @@ final class RuleEngine {
             }
             guard inRules else { continue }
             guard trimmed.hasPrefix("-") else { continue }
-            var body = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
-            if (body.hasPrefix("'") && body.hasSuffix("'")) || (body.hasPrefix("\"") && body.hasSuffix("\"")) {
-                body = String(body.dropFirst().dropLast())
-            }
-            if let rule = parseRuleLine(body, source: "subscription") {
+            let body = unquoteYAMLString(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces))
+            if let rule = parseRuleLine(body, source: "subscription", groupActions: groupActions) {
                 rules.append(rule)
             }
         }
         return rules
+    }
+
+    /// Parses Clash `proxy-groups:` to resolve each named policy group's default action
+    /// (e.g. `🎯 绕过代理 -> DIRECT`, `🛑 广告过滤 -> REJECT`, `🐟 漏网之鱼 -> PROXY`).
+    static func parseClashProxyGroupActions(yaml text: String) -> [String: RuleAction] {
+        let lines = text.components(separatedBy: .newlines)
+        var inGroups = false
+        var inGroupProxies = false
+        var currentName: String?
+        var currentFirstTarget: String?
+        var firstTargets: [String: String] = [:]
+
+        func flushGroup() {
+            if let name = currentName, !name.isEmpty, let target = currentFirstTarget, !target.isEmpty {
+                firstTargets[name] = target
+            }
+            currentName = nil
+            currentFirstTarget = nil
+            inGroupProxies = false
+        }
+
+        for raw in lines {
+            let line = raw.replacingOccurrences(of: "\t", with: "    ")
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            let indent = line.prefix { $0 == " " }.count
+
+            if indent == 0 && !trimmed.hasPrefix("-") {
+                if inGroups { flushGroup() }
+                inGroups = trimmed.hasPrefix("proxy-groups:")
+                continue
+            }
+            guard inGroups else { continue }
+
+            // Inline map item: - { name: "...", type: select, proxies: [DIRECT, PROXY] }
+            if trimmed.hasPrefix("- {") || (trimmed.hasPrefix("-") && trimmed.dropFirst().trimmingCharacters(in: .whitespaces).hasPrefix("{")) {
+                flushGroup()
+                if let nameRange = trimmed.range(of: "name:"),
+                   let proxiesRange = trimmed.range(of: "proxies:") {
+                    let afterName = trimmed[nameRange.upperBound...]
+                    let rawName = afterName.split(separator: ",", maxSplits: 1).first.map(String.init) ?? ""
+                    let name = unquoteYAMLString(rawName.trimmingCharacters(in: .whitespaces))
+                    let afterProxies = trimmed[proxiesRange.upperBound...]
+                    if let open = afterProxies.firstIndex(of: "["), let close = afterProxies.firstIndex(of: "]"), open < close {
+                        let firstItem = afterProxies[afterProxies.index(after: open)..<close]
+                            .split(separator: ",", maxSplits: 1).first.map(String.init) ?? ""
+                        let target = unquoteYAMLString(firstItem.trimmingCharacters(in: .whitespaces))
+                        if !name.isEmpty && !target.isEmpty {
+                            firstTargets[name] = target
+                        }
+                    }
+                }
+                continue
+            }
+
+            if trimmed.hasPrefix("- name:") {
+                flushGroup()
+                let value = String(trimmed.dropFirst("- name:".count)).trimmingCharacters(in: .whitespaces)
+                currentName = unquoteYAMLString(value)
+                continue
+            }
+            if trimmed == "-" {
+                flushGroup()
+                continue
+            }
+            if trimmed.hasPrefix("name:") {
+                let value = String(trimmed.dropFirst("name:".count)).trimmingCharacters(in: .whitespaces)
+                currentName = unquoteYAMLString(value)
+                inGroupProxies = false
+                continue
+            }
+            if trimmed.hasPrefix("proxies:") {
+                let rest = String(trimmed.dropFirst("proxies:".count)).trimmingCharacters(in: .whitespaces)
+                if let open = rest.firstIndex(of: "["), let close = rest.firstIndex(of: "]"), open < close {
+                    let firstItem = rest[rest.index(after: open)..<close]
+                        .split(separator: ",", maxSplits: 1).first.map(String.init) ?? ""
+                    let target = unquoteYAMLString(firstItem.trimmingCharacters(in: .whitespaces))
+                    if !target.isEmpty && currentFirstTarget == nil {
+                        currentFirstTarget = target
+                    }
+                    inGroupProxies = false
+                } else {
+                    inGroupProxies = true
+                }
+                continue
+            }
+            if inGroupProxies && trimmed.hasPrefix("-") {
+                if currentFirstTarget == nil {
+                    let item = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+                    let target = unquoteYAMLString(item)
+                    if !target.isEmpty { currentFirstTarget = target }
+                }
+                continue
+            }
+            if trimmed.contains(":") && !trimmed.hasPrefix("-") {
+                inGroupProxies = false
+            }
+        }
+        flushGroup()
+
+        var resolved: [String: RuleAction] = [:]
+        func resolve(_ group: String, visited: Set<String> = []) -> RuleAction {
+            if let cached = resolved[group] { return cached }
+            if visited.contains(group) { return .proxy }
+            guard let target = firstTargets[group] else { return .proxy }
+            let upper = target.uppercased()
+            let action: RuleAction
+            if upper == "DIRECT" {
+                action = .direct
+            } else if upper == "REJECT" || upper == "REJECT-TINYGIF" || upper == "REJECT-DROP" {
+                action = .reject
+            } else if firstTargets[target] != nil {
+                var nextVisited = visited
+                nextVisited.insert(group)
+                action = resolve(target, visited: nextVisited)
+            } else {
+                action = .proxy
+            }
+            resolved[group] = action
+            return action
+        }
+
+        for name in firstTargets.keys {
+            _ = resolve(name)
+        }
+        return resolved
+    }
+
+    private static func unquoteYAMLString(_ value: String) -> String {
+        let text = value.trimmingCharacters(in: .whitespaces)
+        guard text.count >= 2 else { return text }
+        if text.first == "'", text.last == "'" {
+            return text.dropFirst().dropLast().replacingOccurrences(of: "''", with: "'")
+        }
+        guard text.first == "\"", text.last == "\"" else { return unescapeUnicode(text) }
+        return unescapeUnicode(String(text.dropFirst().dropLast()))
+    }
+
+    private static func unescapeUnicode(_ text: String) -> String {
+        guard text.contains("\\") else { return text }
+        let scalars = Array(text.unicodeScalars)
+        var result = String.UnicodeScalarView()
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            index += 1
+            guard scalar == "\\", index < scalars.count else {
+                result.append(scalar)
+                continue
+            }
+            let esc = scalars[index]
+            index += 1
+            let hexLen: Int? = (esc == "x") ? 2 : ((esc == "u") ? 4 : ((esc == "U") ? 8 : nil))
+            if let hexLen, index + hexLen <= scalars.count,
+               let num = UInt32(String(String.UnicodeScalarView(scalars[index..<(index + hexLen)])), radix: 16),
+               let decoded = Unicode.Scalar(num) {
+                result.append(decoded)
+                index += hexLen
+            } else {
+                switch esc {
+                case "\"": result.append("\"")
+                case "\\": result.append("\\")
+                case "/": result.append("/")
+                case "n": result.append("\n")
+                case "r": result.append("\r")
+                case "t": result.append("\t")
+                default:
+                    result.append(scalar)
+                    result.append(esc)
+                }
+            }
+        }
+        return String(result)
     }
 
     static func parseSurgeRules(conf text: String) -> [RoutingRule] {
@@ -306,7 +480,7 @@ final class RuleEngine {
         return out
     }
 
-    static func parseRuleLine(_ line: String, source: String) -> RoutingRule? {
+    static func parseRuleLine(_ line: String, source: String, groupActions: [String: RuleAction] = [:]) -> RoutingRule? {
         let cleaned = line.components(separatedBy: " //").first?
             .components(separatedBy: " #").first?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -316,19 +490,19 @@ final class RuleEngine {
 
         switch rawType {
         case "FINAL", "MATCH":
-            guard parts.count >= 2, let action = RuleAction(policy: parts[1]) else { return nil }
+            guard parts.count >= 2, let action = RuleAction(policy: parts[1], groupActions: groupActions) else { return nil }
             return RoutingRule(kind: .final, pattern: "", action: action, raw: "\(rawType),\(parts[1])", source: source)
         case "DOMAIN":
-            guard parts.count >= 3, let action = RuleAction(policy: parts[2]) else { return nil }
+            guard parts.count >= 3, let action = RuleAction(policy: parts[2], groupActions: groupActions) else { return nil }
             return RoutingRule(kind: .domain, pattern: parts[1], action: action, raw: cleaned, source: source)
         case "DOMAIN-SUFFIX":
-            guard parts.count >= 3, let action = RuleAction(policy: parts[2]) else { return nil }
+            guard parts.count >= 3, let action = RuleAction(policy: parts[2], groupActions: groupActions) else { return nil }
             return RoutingRule(kind: .domainSuffix, pattern: parts[1], action: action, raw: cleaned, source: source)
         case "DOMAIN-KEYWORD":
-            guard parts.count >= 3, let action = RuleAction(policy: parts[2]) else { return nil }
+            guard parts.count >= 3, let action = RuleAction(policy: parts[2], groupActions: groupActions) else { return nil }
             return RoutingRule(kind: .domainKeyword, pattern: parts[1], action: action, raw: cleaned, source: source)
         case "IP-CIDR":
-            guard parts.count >= 3, parseIPv4CIDR(parts[1]) != nil, let action = RuleAction(policy: parts[2]) else { return nil }
+            guard parts.count >= 3, parseIPv4CIDR(parts[1]) != nil, let action = RuleAction(policy: parts[2], groupActions: groupActions) else { return nil }
             return RoutingRule(kind: .ipCIDR, pattern: parts[1], action: action, raw: cleaned, source: source)
         default:
             return nil

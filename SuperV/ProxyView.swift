@@ -13,6 +13,9 @@ struct ProxyView: View {
     @State private var showAddSheet = false
     @State private var showPasteSheet = false
     @State private var showSubscriptionPasteSheet = false
+    @State private var subscriptionAuthURL: IdentifiableURL?
+    @State private var connectivityAuthURL: IdentifiableURL?
+    @State private var rootAuthURL: IdentifiableURL?
     @State private var draftName = ""
     @State private var draftURL = ""
     @State private var pasteText = ""
@@ -103,6 +106,21 @@ struct ProxyView: View {
             .sheet(isPresented: $showSubscriptions) { subscriptionSheet }
             .sheet(isPresented: $showConnectivitySheet) { connectivitySheet }
             .sheet(isPresented: $showPasteSheet) { pasteConfigSheet }
+            #if os(iOS)
+            .sheet(item: $rootAuthURL, onDismiss: {
+                handleAuthBrowserDismissed(closeSubscriptionSheetOnSuccess: false)
+            }) { item in
+                SafariSheetView(url: item.url)
+                    .ignoresSafeArea()
+            }
+            #endif
+            .onReceive(NotificationCenter.default.publisher(for: .supervOpenAuthBrowser)) { _ in
+                if let url = authPortalURL(for: vpn.activeSubscription) {
+                    openInAppAuthBrowser(url, target: .root)
+                } else {
+                    showSubscriptions = true
+                }
+            }
             .task {
                 while !Task.isCancelled {
                     if vpn.status == .connected || vpn.status == .reasserting {
@@ -127,6 +145,99 @@ struct ProxyView: View {
             await vpn.testAllNodesLatency()
             vpn.selectFastestNode()
         }
+    }
+
+    private func authPortalURL(for profile: SubscriptionProfile?) -> URL? {
+        let urlStr = (profile?.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: urlStr),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = parsed.host, !host.isEmpty else {
+            return nil
+        }
+        return URL(string: "\(scheme)://\(host)/")
+    }
+
+    private enum AuthSheetTarget {
+        case subscription
+        case connectivity
+        case root
+    }
+
+    private func openInAppAuthBrowser(_ url: URL, target: AuthSheetTarget = .subscription) {
+        if vpn.isConnected && vpn.hasCriticalConnectivityFailure {
+            vpn.disconnect()
+            vpn.showToast("已暂停失效代理以便完成授权")
+        }
+        #if os(iOS)
+        switch target {
+        case .subscription:
+            subscriptionAuthURL = IdentifiableURL(url: url)
+        case .connectivity:
+            connectivityAuthURL = IdentifiableURL(url: url)
+        case .root:
+            rootAuthURL = IdentifiableURL(url: url)
+        }
+        #else
+        NSWorkspace.shared.open(url)
+        #endif
+    }
+
+    private func handleAuthBrowserDismissed(closeSubscriptionSheetOnSuccess: Bool) {
+        #if os(iOS)
+        let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let currentURL = vpn.subscriptionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let looksLikeSubURL: Bool = {
+            guard clip.hasPrefix("http://") || clip.hasPrefix("https://"),
+                  let parsed = URL(string: clip),
+                  let host = parsed.host?.lowercased(), !host.isEmpty else { return false }
+            let currentHost = URL(string: currentURL)?.host?.lowercased()
+            let lower = clip.lowercased()
+            return (currentHost != nil && host == currentHost)
+                || lower.contains("token=")
+                || lower.contains("subscribe")
+                || lower.contains("clash")
+                || lower.hasSuffix(".yaml")
+                || lower.hasSuffix(".yml")
+                || lower.hasSuffix(".conf")
+        }()
+
+        if clip.contains("proxies:") || clip.contains("[Proxy]") {
+            vpn.importSubscriptionText(clip)
+            if vpn.lastError == nil {
+                vpn.showToast("已导入剪贴板配置，正在测速…")
+                if closeSubscriptionSheetOnSuccess { showSubscriptions = false }
+                autoProbeAndSelectFastest()
+            }
+            return
+        }
+
+        if looksLikeSubURL && clip != currentURL {
+            vpn.updateActiveURL(clip)
+            vpn.showToast("已识别新订阅链接，正在拉取…")
+            Task {
+                await vpn.fetchSubscription()
+                if vpn.lastError == nil {
+                    if closeSubscriptionSheetOnSuccess { showSubscriptions = false }
+                    autoProbeAndSelectFastest()
+                }
+            }
+            return
+        }
+
+        if !currentURL.isEmpty {
+            vpn.showToast("正在刷新订阅节点…")
+            Task {
+                await vpn.fetchSubscription()
+                if vpn.lastError == nil {
+                    if closeSubscriptionSheetOnSuccess { showSubscriptions = false }
+                    autoProbeAndSelectFastest()
+                }
+            }
+        }
+        #else
+        _ = closeSubscriptionSheetOnSuccess
+        #endif
     }
 
     private func smartImportFromClipboard() {
@@ -322,11 +433,38 @@ struct ProxyView: View {
                             }
                         }
                     }
+
+                    if vpn.hasCriticalConnectivityFailure {
+                        Section {
+                            if let portalURL = authPortalURL(for: vpn.activeSubscription) {
+                                Button {
+                                    openInAppAuthBrowser(portalURL, target: .connectivity)
+                                } label: {
+                                    Label("内置浏览器完成订阅授权", systemImage: "safari")
+                                }
+                                .foregroundStyle(SuperVTheme.tint)
+                            }
+                            Button {
+                                showConnectivitySheet = false
+                                showSubscriptions = true
+                            } label: {
+                                Label("管理或刷新订阅", systemImage: "rectangle.stack")
+                            }
+                        }
+                    }
                 }
             }
             .supervGroupedListStyle()
             .navigationTitle("连通性诊断")
             .supervInlineNavigationTitle()
+            #if os(iOS)
+            .sheet(item: $connectivityAuthURL, onDismiss: {
+                handleAuthBrowserDismissed(closeSubscriptionSheetOnSuccess: false)
+            }) { item in
+                SafariSheetView(url: item.url)
+                    .ignoresSafeArea()
+            }
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("完成") { showConnectivitySheet = false }
@@ -694,6 +832,14 @@ struct ProxyView: View {
                         }
                         #endif
 
+                        if let portalURL = authPortalURL(for: vpn.activeSubscription) {
+                            Button {
+                                openInAppAuthBrowser(portalURL)
+                            } label: {
+                                Label("内置浏览器完成授权（更新节点前）", systemImage: "safari")
+                            }
+                            .foregroundStyle(SuperVTheme.tint)
+                        }
                     } header: {
                         Text("当前：\(vpn.activeSubscription?.name ?? "")")
                     }
@@ -712,6 +858,14 @@ struct ProxyView: View {
             .supervInlineNavigationTitle()
             .sheet(isPresented: $showAddSheet) { addSubscriptionSheet }
             .sheet(isPresented: $showSubscriptionPasteSheet) { pasteConfigSheet }
+            #if os(iOS)
+            .sheet(item: $subscriptionAuthURL, onDismiss: {
+                handleAuthBrowserDismissed(closeSubscriptionSheetOnSuccess: true)
+            }) { item in
+                SafariSheetView(url: item.url)
+                    .ignoresSafeArea()
+            }
+            #endif
             #if os(macOS)
             .fileImporter(isPresented: $importsFile, allowedContentTypes: [.data]) { result in
                 switch result {

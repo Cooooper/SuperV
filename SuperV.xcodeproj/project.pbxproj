@@ -20,12 +20,14 @@
 		16D3847D04F5E5ED5398B390 /* SuperVWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1BA264BA682413D4BC07D5DF /* SuperVWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		180C580AC736E5F912EC7755 /* FakeIPDNS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE06FAD7AD40A4D6705747B /* FakeIPDNS.swift */; };
 		217F809D78A9C1D346B9EA7E /* LocalSOCKS5Server.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07F885885B2568AB4DA6D24 /* LocalSOCKS5Server.swift */; };
+		21E3FDFAF3ED024F21D7E5B4 /* SafariSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636509BEAD7647A28FE7FABA /* SafariSheetView.swift */; };
 		238ECD1DD649BBAE658D9C51 /* SNISniffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4302F6324CCD195649474594 /* SNISniffer.swift */; };
 		25735652CB417187EE171A4D /* VPNManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 739B3A788A6B5EC37439D863 /* VPNManager.swift */; };
 		2B02C229B0F4926ACCB6CFDD /* SNISniffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4302F6324CCD195649474594 /* SNISniffer.swift */; };
 		2B71394C3DD84BE7FE96B108 /* TrafficView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 605E29D835F5056CB6FF7365 /* TrafficView.swift */; };
 		2CADA643DD1AA0369A09AAD0 /* ProxyNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = E73DF7C40C1E25B8CF385619 /* ProxyNode.swift */; };
 		2FA851C43309AB5BF5AC5B21 /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37CC47E33B85632A4206454F /* AppGroup.swift */; };
+		2FF2CC7414195E32F5BBD8AE /* SafariSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636509BEAD7647A28FE7FABA /* SafariSheetView.swift */; };
 		30345D8CD1492EE70B7B64C7 /* ToastBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D371EA5AF6F7AD0C91579414 /* ToastBanner.swift */; };
 		305EBB53F5B9C5C73CEE4542 /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686A1974DCCE5E45668F2AAD /* CloudSync.swift */; };
 		342D57EAD9AA5E27DF8A67E9 /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686A1974DCCE5E45668F2AAD /* CloudSync.swift */; };
@@ -184,6 +186,7 @@
 		54A15A26959FA82BE3F87FBF /* PlatformUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformUI.swift; sourceTree = "<group>"; };
 		5C1ED0B76DE0EA7119ACBA61 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		605E29D835F5056CB6FF7365 /* TrafficView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrafficView.swift; sourceTree = "<group>"; };
+		636509BEAD7647A28FE7FABA /* SafariSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariSheetView.swift; sourceTree = "<group>"; };
 		686A1974DCCE5E45668F2AAD /* CloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSync.swift; sourceTree = "<group>"; };
 		7332EE3DFE1F2AB28C67BA0F /* SuperV.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SuperV.entitlements; sourceTree = "<group>"; };
 		739B3A788A6B5EC37439D863 /* VPNManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPNManager.swift; sourceTree = "<group>"; };
@@ -336,6 +339,7 @@
 				31A790A25246BFF7DD86D48D /* LocalControlServer.swift */,
 				54A15A26959FA82BE3F87FBF /* PlatformUI.swift */,
 				CE0EB9D45B41945D007C0226 /* ProxyView.swift */,
+				636509BEAD7647A28FE7FABA /* SafariSheetView.swift */,
 				311324C843AC79B6C1DD9478 /* SettingsView.swift */,
 				7332EE3DFE1F2AB28C67BA0F /* SuperV.entitlements */,
 				2C1E95D02C1B399F17D6D755 /* SuperVApp.swift */,
@@ -530,6 +534,7 @@
 				2CADA643DD1AA0369A09AAD0 /* ProxyNode.swift in Sources */,
 				7FE32F8F1C8B003CA27BC5EA /* ProxyView.swift in Sources */,
 				C35BD76BFE97EB19C101B14D /* RoutingRule.swift in Sources */,
+				21E3FDFAF3ED024F21D7E5B4 /* SafariSheetView.swift in Sources */,
 				94A2FDFFAFB1F886C7983547 /* SettingsView.swift in Sources */,
 				EB83E3A3BA2CEE4804199D3E /* SubscriptionParser.swift in Sources */,
 				B1440B5D0865AC5B2D1C3690 /* SubscriptionProfile.swift in Sources */,
@@ -632,6 +637,7 @@
 				DAE182C7B700F9D8A2154F4C /* ProxyNode.swift in Sources */,
 				C860677725D673E5B79BCAA4 /* ProxyView.swift in Sources */,
 				D5755421BD4EC21DCCDB293A /* RoutingRule.swift in Sources */,
+				2FF2CC7414195E32F5BBD8AE /* SafariSheetView.swift in Sources */,
 				0718976A913261C0DD8AA98A /* SettingsView.swift in Sources */,
 				5E53A0242E4E37F8B3017DD2 /* SubscriptionParser.swift in Sources */,
 				09C96CCFCEE44FE809443A3B /* SubscriptionProfile.swift in Sources */,

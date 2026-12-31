@@ -46,6 +46,8 @@ struct ContentView: View {
                                 await vpn.connect()
                             }
                         }
+                    case "auth":
+                        NotificationCenter.default.post(name: .supervOpenAuthBrowser, object: nil)
                     default:
                         break
                     }

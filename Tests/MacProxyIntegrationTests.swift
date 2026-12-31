@@ -339,6 +339,34 @@ enum MacProxyIntegrationTests {
 
         engine.setMode(.direct)
         try require(engine.evaluate(host: "chat.openai.com").action == .direct, "direct mode should direct all hosts")
+
+        // Verify Clash proxy-groups default policy resolution & Unicode escapes
+        let groupedRules = RuleEngine.parseClashRules(yaml: #"""
+        proxy-groups:
+          - name: "\U0001F3AF 绕过代理"
+            type: select
+            proxies:
+              - DIRECT
+              - PROXY
+          - name: "\U0001F6D1 广告过滤"
+            type: select
+            proxies:
+              - REJECT
+              - DIRECT
+          - name: "\U0001F41F 漏网之鱼"
+            type: select
+            proxies:
+              - PROXY
+              - DIRECT
+        rules:
+          - "DOMAIN-SUFFIX,baidu.com,\U0001F3AF 绕过代理"
+          - "DOMAIN-SUFFIX,ads.example.cn,\U0001F6D1 广告过滤"
+          - "MATCH,\U0001F41F 漏网之鱼"
+        """#)
+        let groupedEngine = RuleEngine(mode: .rule, subscriptionRules: groupedRules)
+        try require(groupedEngine.evaluate(host: "www.baidu.com").action == .direct, "Clash bypass group must resolve to DIRECT")
+        try require(groupedEngine.evaluate(host: "a.ads.example.cn").action == .reject, "Clash ad-block group must resolve to REJECT")
+        try require(groupedEngine.evaluate(host: "www.google.com").action == .proxy, "Clash fallback group must resolve to PROXY")
     }
 
     private static func testSNISniffer() throws {

@@ -19,11 +19,14 @@ enum class RuleAction(val rawValue: String) {
     REJECT("REJECT");
 
     companion object {
-        fun fromPolicy(policy: String): RuleAction? {
-            val upper = policy.trim().uppercase()
+        fun fromPolicy(policy: String, groupActions: Map<String, RuleAction> = emptyMap()): RuleAction? {
+            val trimmed = policy.trim()
+            val upper = trimmed.uppercase()
             return when {
                 upper == "DIRECT" -> DIRECT
                 upper == "REJECT" || upper == "REJECT-TINYGIF" || upper == "REJECT-DROP" -> REJECT
+                groupActions.containsKey(trimmed) -> groupActions[trimmed]
+                groupActions.containsKey(upper) -> groupActions[upper]
                 upper.isNotEmpty() -> PROXY
                 else -> null
             }
@@ -173,6 +176,7 @@ class RuleEngine(
         )
 
         fun parseClashRules(yaml: String): List<RoutingRule> {
+            val groupActions = parseClashProxyGroupActions(yaml)
             val rules = mutableListOf<RoutingRule>()
             var inRules = false
             for (raw in yaml.lineSequence()) {
@@ -183,13 +187,168 @@ class RuleEngine(
                     continue
                 }
                 if (!inRules || !trimmed.startsWith("-")) continue
-                var body = trimmed.drop(1).trim()
-                if ((body.startsWith("'") && body.endsWith("'")) || (body.startsWith("\"") && body.endsWith("\""))) {
-                    body = body.substring(1, body.length - 1)
-                }
-                parseRuleLine(body, "subscription")?.let(rules::add)
+                val body = unquoteYamlString(trimmed.drop(1).trim())
+                parseRuleLine(body, "subscription", groupActions)?.let(rules::add)
             }
             return rules
+        }
+
+        fun parseClashProxyGroupActions(yaml: String): Map<String, RuleAction> {
+            val firstTargets = mutableMapOf<String, String>()
+            var inGroups = false
+            var inGroupProxies = false
+            var currentName: String? = null
+            var currentFirstTarget: String? = null
+
+            fun flushGroup() {
+                val n = currentName
+                val t = currentFirstTarget
+                if (!n.isNullOrEmpty() && !t.isNullOrEmpty()) {
+                    firstTargets[n] = t
+                }
+                currentName = null
+                currentFirstTarget = null
+                inGroupProxies = false
+            }
+
+            for (raw in yaml.lineSequence()) {
+                val line = raw.replace("\t", "    ")
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+                val indent = line.indexOfFirst { it != ' ' }.let { if (it < 0) line.length else it }
+
+                if (indent == 0 && !trimmed.startsWith("-")) {
+                    if (inGroups) flushGroup()
+                    inGroups = trimmed.startsWith("proxy-groups:")
+                    continue
+                }
+                if (!inGroups) continue
+
+                if (trimmed.startsWith("- {") || (trimmed.startsWith("-") && trimmed.drop(1).trim().startsWith("{"))) {
+                    flushGroup()
+                    val nameIdx = trimmed.indexOf("name:")
+                    val proxiesIdx = trimmed.indexOf("proxies:")
+                    if (nameIdx >= 0 && proxiesIdx >= 0) {
+                        val rawName = trimmed.substring(nameIdx + 5).substringBefore(",").trim()
+                        val name = unquoteYamlString(rawName)
+                        val afterProxies = trimmed.substring(proxiesIdx + 8)
+                        val open = afterProxies.indexOf('[')
+                        val close = afterProxies.indexOf(']')
+                        if (open >= 0 && close > open) {
+                            val first = afterProxies.substring(open + 1, close).substringBefore(",").trim()
+                            val target = unquoteYamlString(first)
+                            if (name.isNotEmpty() && target.isNotEmpty()) {
+                                firstTargets[name] = target
+                            }
+                        }
+                    }
+                    continue
+                }
+
+                when {
+                    trimmed.startsWith("- name:") -> {
+                        flushGroup()
+                        currentName = unquoteYamlString(trimmed.removePrefix("- name:").trim())
+                    }
+                    trimmed == "-" -> flushGroup()
+                    trimmed.startsWith("name:") -> {
+                        currentName = unquoteYamlString(trimmed.removePrefix("name:").trim())
+                        inGroupProxies = false
+                    }
+                    trimmed.startsWith("proxies:") -> {
+                        val rest = trimmed.removePrefix("proxies:").trim()
+                        val open = rest.indexOf('[')
+                        val close = rest.indexOf(']')
+                        if (open >= 0 && close > open) {
+                            val first = rest.substring(open + 1, close).substringBefore(",").trim()
+                            val target = unquoteYamlString(first)
+                            if (target.isNotEmpty() && currentFirstTarget == null) {
+                                currentFirstTarget = target
+                            }
+                            inGroupProxies = false
+                        } else {
+                            inGroupProxies = true
+                        }
+                    }
+                    inGroupProxies && trimmed.startsWith("-") -> {
+                        if (currentFirstTarget == null) {
+                            val target = unquoteYamlString(trimmed.drop(1).trim())
+                            if (target.isNotEmpty()) currentFirstTarget = target
+                        }
+                    }
+                    trimmed.contains(":") && !trimmed.startsWith("-") -> {
+                        inGroupProxies = false
+                    }
+                }
+            }
+            flushGroup()
+
+            val resolved = mutableMapOf<String, RuleAction>()
+            fun resolve(group: String, visited: Set<String> = emptySet()): RuleAction {
+                resolved[group]?.let { return it }
+                if (group in visited) return RuleAction.PROXY
+                val target = firstTargets[group] ?: return RuleAction.PROXY
+                val upper = target.uppercase()
+                val action = when {
+                    upper == "DIRECT" -> RuleAction.DIRECT
+                    upper == "REJECT" || upper == "REJECT-TINYGIF" || upper == "REJECT-DROP" -> RuleAction.REJECT
+                    firstTargets.containsKey(target) -> resolve(target, visited + group)
+                    else -> RuleAction.PROXY
+                }
+                resolved[group] = action
+                return action
+            }
+            for (name in firstTargets.keys) {
+                resolve(name)
+            }
+            return resolved
+        }
+
+        private fun unquoteYamlString(value: String): String {
+            val text = value.trim()
+            if (text.length >= 2 && text.startsWith("'") && text.endsWith("'")) {
+                return text.substring(1, text.length - 1).replace("''", "'")
+            }
+            val inner = if (text.length >= 2 && text.startsWith("\"") && text.endsWith("\"")) {
+                text.substring(1, text.length - 1)
+            } else {
+                text
+            }
+            if (!inner.contains('\\')) return inner
+            val sb = StringBuilder(inner.length)
+            var i = 0
+            while (i < inner.length) {
+                val ch = inner[i++]
+                if (ch != '\\' || i >= inner.length) {
+                    sb.append(ch)
+                    continue
+                }
+                val esc = inner[i++]
+                val hexLen = when (esc) {
+                    'x' -> 2
+                    'u' -> 4
+                    'U' -> 8
+                    else -> 0
+                }
+                if (hexLen > 0 && i + hexLen <= inner.length) {
+                    val code = inner.substring(i, i + hexLen).toIntOrNull(16)
+                    if (code != null && Character.isValidCodePoint(code)) {
+                        sb.appendCodePoint(code)
+                        i += hexLen
+                        continue
+                    }
+                }
+                when (esc) {
+                    '"' -> sb.append('"')
+                    '\\' -> sb.append('\\')
+                    '/' -> sb.append('/')
+                    'n' -> sb.append('\n')
+                    'r' -> sb.append('\r')
+                    't' -> sb.append('\t')
+                    else -> { sb.append('\\'); sb.append(esc) }
+                }
+            }
+            return sb.toString()
         }
 
         fun parseSurgeRules(conf: String): List<RoutingRule> {
@@ -242,7 +401,11 @@ class RuleEngine(
             return out
         }
 
-        fun parseRuleLine(line: String, source: String): RoutingRule? {
+        fun parseRuleLine(
+            line: String,
+            source: String,
+            groupActions: Map<String, RuleAction> = emptyMap()
+        ): RoutingRule? {
             val cleaned = line.substringBefore(" //").substringBefore(" #").trim()
             if (cleaned.isEmpty()) return null
             val parts = cleaned.split(",").map { it.trim() }
@@ -250,27 +413,27 @@ class RuleEngine(
             return when (rawType) {
                 "FINAL", "MATCH" -> {
                     if (parts.size < 2) return null
-                    val action = RuleAction.fromPolicy(parts[1]) ?: return null
+                    val action = RuleAction.fromPolicy(parts[1], groupActions) ?: return null
                     RoutingRule(kind = RuleKind.FINAL, pattern = "", action = action, raw = "$rawType,${parts[1]}", source = source)
                 }
                 "DOMAIN" -> {
                     if (parts.size < 3) return null
-                    val action = RuleAction.fromPolicy(parts[2]) ?: return null
+                    val action = RuleAction.fromPolicy(parts[2], groupActions) ?: return null
                     RoutingRule(kind = RuleKind.DOMAIN, pattern = parts[1], action = action, raw = cleaned, source = source)
                 }
                 "DOMAIN-SUFFIX" -> {
                     if (parts.size < 3) return null
-                    val action = RuleAction.fromPolicy(parts[2]) ?: return null
+                    val action = RuleAction.fromPolicy(parts[2], groupActions) ?: return null
                     RoutingRule(kind = RuleKind.DOMAIN_SUFFIX, pattern = parts[1], action = action, raw = cleaned, source = source)
                 }
                 "DOMAIN-KEYWORD" -> {
                     if (parts.size < 3) return null
-                    val action = RuleAction.fromPolicy(parts[2]) ?: return null
+                    val action = RuleAction.fromPolicy(parts[2], groupActions) ?: return null
                     RoutingRule(kind = RuleKind.DOMAIN_KEYWORD, pattern = parts[1], action = action, raw = cleaned, source = source)
                 }
                 "IP-CIDR" -> {
                     if (parts.size < 3 || parseIPv4CIDR(parts[1]) == null) return null
-                    val action = RuleAction.fromPolicy(parts[2]) ?: return null
+                    val action = RuleAction.fromPolicy(parts[2], groupActions) ?: return null
                     RoutingRule(kind = RuleKind.IP_CIDR, pattern = parts[1], action = action, raw = cleaned, source = source)
                 }
                 else -> null
