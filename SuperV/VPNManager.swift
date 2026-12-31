@@ -76,6 +76,18 @@ final class VPNManager: ObservableObject {
         connectivityResults.filter { !$0.ok }
     }
 
+    var hasCriticalConnectivityFailure: Bool {
+        guard !connectivityResults.isEmpty else { return false }
+        let passed = Set(connectivityResults.filter(\.ok).map(\.name))
+        let reachableCount = [
+            passed.contains("Google"),
+            passed.contains("baidu"),
+            passed.contains(ProbeService.github.httpLabel) && passed.contains(ProbeService.github.socksLabel),
+            passed.contains(ProbeService.wechat.httpLabel) && passed.contains(ProbeService.wechat.socksLabel),
+        ].filter { $0 }.count
+        return reachableCount == 0
+    }
+
     private func refreshConnectivityStatus(probing: Bool = false) {
         if probing {
             connectivityStatusText = "正在连通测试…"
@@ -92,7 +104,13 @@ final class VPNManager: ObservableObject {
             if reachable.count == 4 {
                 connectivityStatusText = "Google、Baidu、GitHub、WeChat 都可达"
             } else if reachable.isEmpty {
-                connectivityStatusText = "连通测试完成"
+                if let tcp = connectivityResults.first(where: { $0.name == "节点 TCP" }), !tcp.ok {
+                    connectivityStatusText = "节点不可达，请切换节点或检查网络"
+                } else if let hs = connectivityResults.first(where: { $0.name == "SS 握手" }), !hs.ok {
+                    connectivityStatusText = "节点握手失败（\(hs.detail)），请切换节点或刷新订阅"
+                } else {
+                    connectivityStatusText = "外网不可达，点击查看诊断"
+                }
             } else {
                 connectivityStatusText = reachable.joined(separator: "、") + "可达"
             }
@@ -258,7 +276,10 @@ final class VPNManager: ObservableObject {
     }
 
     private static func connectivityResults(for outcome: TunnelProbeDTO) -> [ConnectivityProbeResult] {
-        var results = [ConnectivityProbeResult(name: "节点 TCP", ok: outcome.nodeTCP.hasPrefix("OK"), detail: outcome.nodeTCP)]
+        var results: [ConnectivityProbeResult] = []
+        if !outcome.nodeTCP.contains("跳过") {
+            results.append(ConnectivityProbeResult(name: "节点 TCP", ok: outcome.nodeTCP.hasPrefix("OK"), detail: outcome.nodeTCP))
+        }
         if !outcome.handshake.contains("跳过") {
             results.append(.init(name: "SS 握手", ok: outcome.handshake.contains("成功"), detail: outcome.handshake))
         }
@@ -532,6 +553,9 @@ final class VPNManager: ObservableObject {
             return
         }
         do {
+            if changed {
+                resetConnectivityProbe()
+            }
             try session.sendProviderMessage(Data("switchNode:\(nodeID)".utf8)) { [weak self] data in
                 Task { @MainActor in
                     let reply = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
@@ -539,6 +563,7 @@ final class VPNManager: ObservableObject {
                         self?.showToast("切换失败：扩展找不到该节点")
                     } else if changed {
                         self?.showToast("已切换至 \(name)")
+                        self?.scheduleAutoProbeIngest()
                     }
                 }
             }
@@ -896,7 +921,9 @@ final class VPNManager: ObservableObject {
         publishWidgetSnapshot()
         CloudSyncManager.push(subscriptions: subscriptions, customRules: customRulesText, routingMode: mode)
         if status == .connected {
+            resetConnectivityProbe()
             sendTunnelCommand("setMode:\(mode.rawValue)")
+            scheduleAutoProbeIngest()
         }
         showToast("已切换为\(mode.displayName)模式")
     }

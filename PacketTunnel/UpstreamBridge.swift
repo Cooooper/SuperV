@@ -11,6 +11,7 @@ final class UpstreamBridge {
     private(set) var node: ProxyNode
     private(set) var dialHost: String
     private let queue: DispatchQueue
+    private let dialQueue = DispatchQueue(label: "dev.superv.app.bridge.dial", attributes: .concurrent)
     private let localHTTPPort: UInt16
     let ruleEngine: RuleEngine?
     let fakeIPPool: FakeIPPool?
@@ -126,7 +127,14 @@ final class UpstreamBridge {
             return
         }
         if decision?.action == .direct {
-            directFD(clientFD: clientFD, host: effectiveHost, port: port, seed: seed, event: enrichedEvent)
+            directFD(
+                clientFD: clientFD,
+                host: effectiveHost,
+                rawIP: rawIP,
+                port: port,
+                seed: seed,
+                event: enrichedEvent
+            )
             return
         }
 
@@ -142,34 +150,42 @@ final class UpstreamBridge {
     }
 
     /// Direct TCP outbound for RuleAction.direct flows from L3 TUN.
-    private func directFD(clientFD: Int32, host: String, port: Int, seed: Data, event: TrafficEvent?) {
-        let fl = fcntl(clientFD, F_GETFL, 0)
-        _ = fcntl(clientFD, F_SETFL, fl & ~O_NONBLOCK)
-        let start = Date()
-        let remote = PosixTCP(queue: queue)
-        let targetIP = ProxyNode.resolveIPv4(host) ?? host
-        do {
-            try remote.connect(host: targetIP, port: UInt16(clamping: port), timeoutSeconds: 8)
-        } catch {
+    /// Uses Network.framework (exempt from NEPacketTunnel utun, preventing hairpin loops),
+    /// preserves rawIP (preventing DoH DNS recursion), and runs fully non-blocking on `queue`.
+    private func directFD(clientFD: Int32, host: String, rawIP: String?, port: Int, seed: Data, event: TrafficEvent?) {
+        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else {
             Darwin.close(clientFD)
             return
         }
-        let hsMs = Int(Date().timeIntervalSince(start) * 1000)
-        if let event {
-            TrafficLogStore.append(event.resolved(handshakeMs: hsMs))
+        let targetHost = (rawIP?.isEmpty == false) ? rawIP! : host
+        guard !targetHost.isEmpty else {
+            Darwin.close(clientFD)
+            return
         }
-        if seed.isEmpty {
-            pipeFD(clientFD: clientFD, remote: remote)
-        } else {
-            remote.send(seed) { [weak self] err in
-                guard let self, err == nil else {
-                    remote.closeSync()
-                    Darwin.close(clientFD)
-                    return
+        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(targetHost), port: nwPort)
+        let start = Date()
+        dialEndpoint(
+            endpoint,
+            makeParams: { self.tcpParams(interface: $0) },
+            onReady: { [weak self] remote in
+                guard let self else { Darwin.close(clientFD); remote.cancel(); return }
+                let hsMs = Int(Date().timeIntervalSince(start) * 1000)
+                let resolvedEvent = event?.resolved(handshakeMs: hsMs)
+                if let resolvedEvent {
+                    TrafficLogStore.append(resolvedEvent)
                 }
-                self.pipeFD(clientFD: clientFD, remote: remote)
+                let flow = FDPlainFlow(
+                    clientFD: clientFD,
+                    remote: remote,
+                    queue: self.queue,
+                    event: resolvedEvent
+                )
+                flow.start(seed: seed)
+            },
+            onFail: { _ in
+                Darwin.close(clientFD)
             }
-        }
+        )
     }
 
     /// Reuse the HTTP listener's authenticated SOCKS, HTTP(S), and legacy SS paths.
@@ -178,33 +194,39 @@ final class UpstreamBridge {
             close(clientFD)
             return
         }
-        let remote = PosixTCP(queue: queue)
-        do {
-            try remote.connect(host: "127.0.0.1", port: localHTTPPort, timeoutSeconds: 3)
-        } catch {
-            close(clientFD)
-            return
-        }
-        let authority = host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
-        let request = "CONNECT \(authority) HTTP/1.1\r\nHost: \(authority)\r\nX-SuperV-Internal: 1\r\n\r\n"
-        func fail() {
-            remote.closeSync()
-            close(clientFD)
-        }
-        remote.send(Data(request.utf8)) { error in
-            guard error == nil else { fail(); return }
-            self.readLocalCONNECT(remote, buffer: Data()) { payload in
-                guard let payload else { fail(); return }
-                if !payload.isEmpty, (try? Self.writeToSocket(clientFD, payload)) == nil {
-                    fail()
-                    return
-                }
-                if seed.isEmpty {
-                    self.pipeFD(clientFD: clientFD, remote: remote)
-                } else {
-                    remote.send(seed) { error in
-                        guard error == nil else { fail(); return }
+        let fl = fcntl(clientFD, F_GETFL, 0)
+        _ = fcntl(clientFD, F_SETFL, fl & ~O_NONBLOCK)
+        let httpPort = localHTTPPort
+        dialQueue.async { [weak self] in
+            guard let self else { close(clientFD); return }
+            let remote = PosixTCP(queue: self.queue)
+            do {
+                try remote.connect(host: "127.0.0.1", port: httpPort, timeoutSeconds: 3)
+            } catch {
+                close(clientFD)
+                return
+            }
+            let authority = host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
+            let request = "CONNECT \(authority) HTTP/1.1\r\nHost: \(authority)\r\nX-SuperV-Internal: 1\r\n\r\n"
+            func fail() {
+                remote.closeSync()
+                close(clientFD)
+            }
+            remote.send(Data(request.utf8)) { error in
+                guard error == nil else { fail(); return }
+                self.readLocalCONNECT(remote, buffer: Data()) { payload in
+                    guard let payload else { fail(); return }
+                    if !payload.isEmpty, (try? Self.writeToSocket(clientFD, payload)) == nil {
+                        fail()
+                        return
+                    }
+                    if seed.isEmpty {
                         self.pipeFD(clientFD: clientFD, remote: remote)
+                    } else {
+                        remote.send(seed) { error in
+                            guard error == nil else { fail(); return }
+                            self.pipeFD(clientFD: clientFD, remote: remote)
+                        }
                     }
                 }
             }
@@ -229,37 +251,44 @@ final class UpstreamBridge {
 
     /// hev → LocalSOCKS5 → upstream SOCKS5 node (BSD sockets both sides).
     private func socks5FD(clientFD: Int32, host: String, port: Int, seed: Data) {
-        let tcp = PosixTCP(queue: queue)
-        do {
-            try tcp.connect(host: dialHost, port: UInt16(node.port), timeoutSeconds: 8)
-        } catch {
-            NSLog("SuperV socks5FD dial fail %@", String(describing: error))
-            close(clientFD)
-            return
-        }
-        tcp.send(Data([0x05, 0x01, 0x00])) { [weak self] err in
+        let fl = fcntl(clientFD, F_GETFL, 0)
+        _ = fcntl(clientFD, F_SETFL, fl & ~O_NONBLOCK)
+        let targetDialHost = dialHost
+        let targetNodePort = UInt16(node.port)
+        dialQueue.async { [weak self] in
             guard let self else { close(clientFD); return }
-            if err != nil { tcp.closeSync(); close(clientFD); return }
-            self.socks5ReadExact(tcp: tcp, min: 2, timeout: 5) { greet in
-                guard let greet, greet.count >= 2, greet[0] == 0x05 else {
-                    tcp.closeSync(); close(clientFD); return
-                }
-                var req = Data([0x05, 0x01, 0x00])
-                req.append(ShadowsocksAEAD.encodeAddress(host: host, port: port))
-                tcp.send(req) { err in
-                    if err != nil { tcp.closeSync(); close(clientFD); return }
-                    // Full SOCKS5 reply: VER REP RSV ATYP + bind addr + port. Must drain
-                    // before piping or leftover reply bytes poison the TLS ClientHello.
-                    self.socks5ReadReply(tcp: tcp, timeout: 8) { ok, leftover in
-                        guard ok else { tcp.closeSync(); close(clientFD); return }
-                        var first = seed
-                        if let leftover, !leftover.isEmpty { first.append(leftover) }
-                        if !first.isEmpty {
-                            tcp.send(first) { _ in
+            let tcp = PosixTCP(queue: self.queue)
+            do {
+                try tcp.connect(host: targetDialHost, port: targetNodePort, timeoutSeconds: 8)
+            } catch {
+                NSLog("SuperV socks5FD dial fail %@", String(describing: error))
+                close(clientFD)
+                return
+            }
+            tcp.send(Data([0x05, 0x01, 0x00])) { [weak self] err in
+                guard let self else { close(clientFD); return }
+                if err != nil { tcp.closeSync(); close(clientFD); return }
+                self.socks5ReadExact(tcp: tcp, min: 2, timeout: 5) { greet in
+                    guard let greet, greet.count >= 2, greet[0] == 0x05 else {
+                        tcp.closeSync(); close(clientFD); return
+                    }
+                    var req = Data([0x05, 0x01, 0x00])
+                    req.append(ShadowsocksAEAD.encodeAddress(host: host, port: port))
+                    tcp.send(req) { err in
+                        if err != nil { tcp.closeSync(); close(clientFD); return }
+                        // Full SOCKS5 reply: VER REP RSV ATYP + bind addr + port. Must drain
+                        // before piping or leftover reply bytes poison the TLS ClientHello.
+                        self.socks5ReadReply(tcp: tcp, timeout: 8) { ok, leftover in
+                            guard ok else { tcp.closeSync(); close(clientFD); return }
+                            var first = seed
+                            if let leftover, !leftover.isEmpty { first.append(leftover) }
+                            if !first.isEmpty {
+                                tcp.send(first) { _ in
+                                    self.pipeFD(clientFD: clientFD, remote: tcp)
+                                }
+                            } else {
                                 self.pipeFD(clientFD: clientFD, remote: tcp)
                             }
-                        } else {
-                            self.pipeFD(clientFD: clientFD, remote: tcp)
                         }
                     }
                 }
@@ -318,13 +347,25 @@ final class UpstreamBridge {
         loop()
     }
 
-    private func pipeFD(clientFD: Int32, remote: PosixTCP) {
+    private func pipeFD(clientFD: Int32, remote: PosixTCP, event: TrafficEvent? = nil, initialBytesOut: Int = 0) {
+        let fl = fcntl(clientFD, F_GETFL, 0)
+        _ = fcntl(clientFD, F_SETFL, fl & ~O_NONBLOCK)
         let lock = NSLock()
         var closed = false
+        var bytesIn = 0
+        var bytesOut = initialBytesOut
+        TunnelRuntimeCounters.incrementActiveStreams()
         func shutdown() {
-            lock.lock(); defer { lock.unlock() }
-            guard !closed else { return }
+            lock.lock()
+            guard !closed else { lock.unlock(); return }
             closed = true
+            let finalIn = bytesIn
+            let finalOut = bytesOut
+            lock.unlock()
+            TunnelRuntimeCounters.decrementActiveStreams()
+            if let event {
+                TrafficLogStore.append(event.completed(bytesIn: finalIn, bytesOut: finalOut))
+            }
             remote.closeSync()
             Darwin.close(clientFD)
         }
@@ -346,13 +387,18 @@ final class UpstreamBridge {
                 remote.send(chunk) { err in sendErr = err; sem.signal() }
                 sem.wait()
                 if sendErr != nil { break }
+                lock.lock(); bytesOut += n; lock.unlock()
             }
             shutdown()
         }
         // remote → clientFD
         remote.startReceive { data, isComplete, error in
             if let data, !data.isEmpty {
-                if (try? Self.writeToSocket(clientFD, data)) == nil { shutdown() }
+                if (try? Self.writeToSocket(clientFD, data)) == nil {
+                    shutdown()
+                    return
+                }
+                lock.lock(); bytesIn += data.count; lock.unlock()
             }
             if isComplete || error != nil {
                 shutdown()
@@ -366,8 +412,17 @@ final class UpstreamBridge {
             var offset = 0
             while offset < bytes.count {
                 let written = Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
-                if written < 0 && errno == EINTR { continue }
-                guard written > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    if errno == EAGAIN || errno == EWOULDBLOCK {
+                        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                        let pr = poll(&pfd, 1, 5000)
+                        if pr > 0 { continue }
+                        throw POSIXError(.ETIMEDOUT)
+                    }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                guard written > 0 else { throw POSIXError(.EIO) }
                 offset += written
             }
         }
@@ -856,6 +911,276 @@ final class UpstreamBridge {
         }
     }
 
+    /// Event-driven raw TCP pipe: non-blocking BSD client fd ↔ NWConnection on the shared queue.
+    /// Used by direct L3 flows so NEPacketTunnel outbound sockets bypass utun with zero blocked threads.
+    private final class FDPlainFlow {
+        private let clientFD: Int32
+        private let remote: NWConnection
+        private let queue: DispatchQueue
+        private let event: TrafficEvent?
+        private var closed = false
+        private var bytesIn = 0
+        private var bytesOut = 0
+
+        private var retainedSelf: FDPlainFlow?
+        private var readSource: DispatchSourceRead?
+        private var writeSource: DispatchSourceWrite?
+        private var readSuspended = false
+        private var writeSuspended = false
+        private var sendingToRemote = false
+        private var pendingClientWrite = Data()
+        private var pendingClientOffset = 0
+        private var pendingRemoteComplete = false
+        private var pendingSourceCancels = 0
+
+        init(clientFD: Int32, remote: NWConnection, queue: DispatchQueue, event: TrafficEvent?) {
+            self.clientFD = clientFD
+            self.remote = remote
+            self.queue = queue
+            self.event = event
+        }
+
+        func start(seed: Data) {
+            retainedSelf = self
+            TunnelRuntimeCounters.incrementActiveStreams()
+            setupClientSources()
+
+            remote.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .failed, .cancelled:
+                    self?.finish()
+                default:
+                    break
+                }
+            }
+
+            if seed.isEmpty {
+                resumeRead()
+                pumpRemote()
+            } else {
+                sendingToRemote = true
+                remote.send(content: seed, completion: .contentProcessed { [weak self] error in
+                    guard let self, !self.closed else { return }
+                    self.sendingToRemote = false
+                    if error != nil {
+                        self.finish()
+                        return
+                    }
+                    self.bytesOut += seed.count
+                    self.resumeRead()
+                    self.pumpRemote()
+                })
+            }
+        }
+
+        private func finish() {
+            guard !closed else { return }
+            closed = true
+            TunnelRuntimeCounters.decrementActiveStreams()
+            pendingClientWrite.removeAll(keepingCapacity: false)
+            pendingClientOffset = 0
+            if let event {
+                TrafficLogStore.append(event.completed(bytesIn: bytesIn, bytesOut: bytesOut))
+            }
+            remote.stateUpdateHandler = nil
+            remote.cancel()
+
+            if readSource != nil || writeSource != nil {
+                if let rs = readSource {
+                    readSource = nil
+                    if readSuspended { readSuspended = false; rs.resume() }
+                    rs.cancel()
+                }
+                if let ws = writeSource {
+                    writeSource = nil
+                    if writeSuspended { writeSuspended = false; ws.resume() }
+                    ws.cancel()
+                }
+            } else {
+                Darwin.close(clientFD)
+                retainedSelf = nil
+            }
+        }
+
+        private func onSourceCancelled() {
+            pendingSourceCancels -= 1
+            if pendingSourceCancels <= 0 {
+                Darwin.close(clientFD)
+                retainedSelf = nil
+            }
+        }
+
+        private func setupClientSources() {
+            let fl = fcntl(clientFD, F_GETFL, 0)
+            _ = fcntl(clientFD, F_SETFL, fl | O_NONBLOCK)
+            pendingSourceCancels = 2
+
+            let rs = DispatchSource.makeReadSource(fileDescriptor: clientFD, queue: queue)
+            rs.setEventHandler { [weak self] in self?.handleClientReadable() }
+            rs.setCancelHandler { [weak self] in self?.onSourceCancelled() }
+            readSource = rs
+            readSuspended = true
+
+            let ws = DispatchSource.makeWriteSource(fileDescriptor: clientFD, queue: queue)
+            ws.setEventHandler { [weak self] in self?.handleClientWritable() }
+            ws.setCancelHandler { [weak self] in self?.onSourceCancelled() }
+            writeSource = ws
+            writeSuspended = true
+        }
+
+        private func resumeRead() {
+            guard let rs = readSource, readSuspended, !closed else { return }
+            readSuspended = false
+            rs.resume()
+        }
+
+        private func suspendRead() {
+            guard let rs = readSource, !readSuspended else { return }
+            readSuspended = true
+            rs.suspend()
+        }
+
+        private func resumeWrite() {
+            guard let ws = writeSource, writeSuspended, !closed else { return }
+            writeSuspended = false
+            ws.resume()
+        }
+
+        private func suspendWrite() {
+            guard let ws = writeSource, !writeSuspended else { return }
+            writeSuspended = true
+            ws.suspend()
+        }
+
+        private func pumpRemote() {
+            guard !closed else { return }
+            remote.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { [weak self] data, _, isComplete, error in
+                guard let self, !self.closed else { return }
+                if error != nil { self.finish(); return }
+                if let data, !data.isEmpty {
+                    self.enqueueClientWrite(data, remoteComplete: isComplete)
+                } else if isComplete {
+                    self.finish()
+                } else {
+                    self.pumpRemote()
+                }
+            }
+        }
+
+        private func enqueueClientWrite(_ data: Data, remoteComplete: Bool) {
+            pendingRemoteComplete = remoteComplete
+            if !pendingClientWrite.isEmpty {
+                pendingClientWrite.append(data)
+                resumeWrite()
+                return
+            }
+            var offset = 0
+            let result = data.withUnsafeBytes { bytes -> Int32 in
+                guard let base = bytes.baseAddress else { return 0 }
+                while offset < bytes.count {
+                    let written = Darwin.write(clientFD, base.advanced(by: offset), bytes.count - offset)
+                    if written > 0 {
+                        offset += written
+                    } else if written < 0 && errno == EINTR {
+                        continue
+                    } else if written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        return EAGAIN
+                    } else {
+                        return errno == 0 ? EIO : errno
+                    }
+                }
+                return 0
+            }
+            bytesIn += offset
+
+            if result == 0 {
+                if remoteComplete { finish() } else { pumpRemote() }
+            } else if result == EAGAIN {
+                pendingClientWrite = Data(data.dropFirst(offset))
+                pendingClientOffset = 0
+                resumeWrite()
+            } else {
+                finish()
+            }
+        }
+
+        private func handleClientWritable() {
+            guard !closed else { return }
+            guard pendingClientOffset < pendingClientWrite.count else {
+                pendingClientWrite.removeAll(keepingCapacity: false)
+                pendingClientOffset = 0
+                suspendWrite()
+                if pendingRemoteComplete { finish() } else { pumpRemote() }
+                return
+            }
+            let count = pendingClientWrite.count
+            var offset = pendingClientOffset
+            let result = pendingClientWrite.withUnsafeBytes { bytes -> Int32 in
+                guard let base = bytes.baseAddress else { return 0 }
+                while offset < count {
+                    let written = Darwin.write(clientFD, base.advanced(by: offset), count - offset)
+                    if written > 0 {
+                        offset += written
+                    } else if written < 0 && errno == EINTR {
+                        continue
+                    } else if written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        return EAGAIN
+                    } else {
+                        return errno == 0 ? EIO : errno
+                    }
+                }
+                return 0
+            }
+            bytesIn += (offset - pendingClientOffset)
+            pendingClientOffset = offset
+
+            if result == 0 {
+                pendingClientWrite.removeAll(keepingCapacity: false)
+                pendingClientOffset = 0
+                suspendWrite()
+                if pendingRemoteComplete { finish() } else { pumpRemote() }
+            } else if result == EAGAIN {
+                if pendingClientOffset > 32 * 1024 {
+                    pendingClientWrite = Data(pendingClientWrite.dropFirst(pendingClientOffset))
+                    pendingClientOffset = 0
+                }
+            } else {
+                finish()
+            }
+        }
+
+        private func handleClientReadable() {
+            guard !closed, !sendingToRemote else { return }
+            var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+            var count: Int
+            repeat {
+                count = Darwin.read(clientFD, &buffer, buffer.count)
+            } while count < 0 && errno == EINTR
+
+            if count > 0 {
+                let data = Data(buffer[0..<count])
+                sendingToRemote = true
+                suspendRead()
+                remote.send(content: data, completion: .contentProcessed { [weak self] error in
+                    guard let self, !self.closed else { return }
+                    self.sendingToRemote = false
+                    if error != nil {
+                        self.finish()
+                    } else {
+                        self.bytesOut += data.count
+                        self.resumeRead()
+                    }
+                })
+            } else if count == 0 {
+                finish()
+            } else if errno == EAGAIN || errno == EWOULDBLOCK {
+                return
+            } else {
+                finish()
+            }
+        }
+    }
+
     private func endpoint() -> NWEndpoint {
         NWEndpoint.hostPort(
             host: NWEndpoint.Host(dialHost),
@@ -879,7 +1204,12 @@ final class UpstreamBridge {
         return p
     }
 
-    private func dialRemote(onReady: @escaping (NWConnection) -> Void, onFail: @escaping (String) -> Void) {
+    private func dialEndpoint(
+        _ targetEndpoint: NWEndpoint,
+        makeParams: @escaping (NWInterface.InterfaceType?) -> NWParameters,
+        onReady: @escaping (NWConnection) -> Void,
+        onFail: @escaping (String) -> Void
+    ) {
         final class DialBox {
             var finished = false
             var conn: NWConnection?
@@ -897,7 +1227,7 @@ final class UpstreamBridge {
             onFail(msg)
         }
         func attempt(_ iface: NWInterface.InterfaceType?, label: String, allowFallback: Bool) {
-            let remote = NWConnection(to: endpoint(), using: tcpParams(interface: iface))
+            let remote = NWConnection(to: targetEndpoint, using: makeParams(iface))
             box.conn = remote
             remote.stateUpdateHandler = { state in
                 guard !box.finished, box.conn === remote else { return }
@@ -947,6 +1277,18 @@ final class UpstreamBridge {
         attempt(nil, label: "default", allowFallback: false)
         #endif
         queue.asyncAfter(deadline: .now() + 12) { finishFail("upstream TCP timeout") }
+    }
+
+    private func dialRemote(
+        makeParams: @escaping (NWInterface.InterfaceType?) -> NWParameters,
+        onReady: @escaping (NWConnection) -> Void,
+        onFail: @escaping (String) -> Void
+    ) {
+        dialEndpoint(endpoint(), makeParams: makeParams, onReady: onReady, onFail: onFail)
+    }
+
+    private func dialRemote(onReady: @escaping (NWConnection) -> Void, onFail: @escaping (String) -> Void) {
+        dialRemote(makeParams: { self.tcpParams(interface: $0) }, onReady: onReady, onFail: onFail)
     }
 
     private func pipe(_ a: NWConnection, _ b: NWConnection) {
@@ -1190,13 +1532,7 @@ final class UpstreamBridge {
               let password = node.password else {
             client.cancel(); return
         }
-        let remote = NWConnection(to: endpoint(), using: tcpParams(interface: preferredOutboundInterface))
-        remote.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            guard case .ready = state else {
-                if case .failed = state { client.cancel(); remote.cancel() }
-                return
-            }
+        dialRemote(onReady: { remote in
             do {
                 let master = ShadowsocksAEAD.masterKey(password: password, cipher: cipher)
                 let enc = ShadowsocksAEAD.Encryptor(cipher: cipher, masterKey: master)
@@ -1205,59 +1541,70 @@ final class UpstreamBridge {
                 if !seed.isEmpty { first.append(try enc.seal(seed)) }
                 remote.send(content: first, completion: .contentProcessed { err in
                     if err != nil { client.cancel(); remote.cancel(); return }
-                    // Decryptor needs remote salt from first reply — read salt then construct.
-                    remote.receive(minimumIncompleteLength: cipher.saltLen, maximumLength: 64 * 1024) { saltChunk, _, _, error in
+                    // Start client -> remote pumping immediately; do NOT block waiting for server salt
+                    // first, or HTTPS/TLS flows deadlock waiting for each other to speak.
+                    func up() {
+                        client.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { data, _, done, error in
+                            if let data, !data.isEmpty {
+                                do {
+                                    let sealed = try enc.seal(data)
+                                    remote.send(content: sealed, completion: .contentProcessed { e in
+                                        if e != nil || done { client.cancel(); remote.cancel() } else { up() }
+                                    })
+                                } catch { client.cancel(); remote.cancel() }
+                            } else if done || error != nil {
+                                client.cancel(); remote.cancel()
+                            } else {
+                                up()
+                            }
+                        }
+                    }
+                    up()
+
+                    remote.receive(minimumIncompleteLength: cipher.saltLen, maximumLength: 64 * 1024) { saltChunk, _, saltDone, error in
                         guard error == nil, let saltChunk, saltChunk.count >= cipher.saltLen else {
                             client.cancel(); remote.cancel(); return
                         }
-                        let salt = saltChunk.prefix(cipher.saltLen)
-                        var rest = Data(saltChunk.dropFirst(cipher.saltLen))
-                        let dec = ShadowsocksAEAD.Decryptor(cipher: cipher, masterKey: master, salt: Data(salt))
-                        func up() {
-                            client.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { data, _, done, _ in
-                                if let data, !data.isEmpty {
-                                    do {
-                                        let sealed = try enc.seal(data)
-                                        remote.send(content: sealed, completion: .contentProcessed { e in
-                                            if e != nil || done { client.cancel(); remote.cancel() } else { up() }
-                                        })
-                                    } catch { client.cancel(); remote.cancel() }
-                                } else { client.cancel(); remote.cancel() }
-                            }
-                        }
-                        func down(extra: Data) {
-                            func handle(_ data: Data, done: Bool) {
-                                do {
-                                    let plain = try dec.feed(data)
-                                    if !plain.isEmpty {
-                                        client.send(content: plain, completion: .contentProcessed { e in
-                                            if e != nil || done { client.cancel(); remote.cancel() }
-                                            else { recvMore() }
-                                        })
-                                    } else if done {
-                                        client.cancel(); remote.cancel()
-                                    } else {
-                                        recvMore()
-                                    }
-                                } catch { client.cancel(); remote.cancel() }
-                            }
-                            func recvMore() {
-                                remote.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { data, _, done, _ in
-                                    if let data, !data.isEmpty { handle(data, done: done) }
-                                    else { client.cancel(); remote.cancel() }
+                        let salt = Data(saltChunk.prefix(cipher.saltLen))
+                        let rest = Data(saltChunk.dropFirst(cipher.saltLen))
+                        let dec = ShadowsocksAEAD.Decryptor(cipher: cipher, masterKey: master, salt: salt)
+                        func handle(_ data: Data, done: Bool) {
+                            do {
+                                let plain = try dec.feed(data)
+                                if !plain.isEmpty {
+                                    client.send(content: plain, completion: .contentProcessed { e in
+                                        if e != nil || done { client.cancel(); remote.cancel() }
+                                        else { recvMore() }
+                                    })
+                                } else if done {
+                                    client.cancel(); remote.cancel()
+                                } else {
+                                    recvMore()
                                 }
-                            }
-                            if !extra.isEmpty { handle(extra, done: false) } else { recvMore() }
+                            } catch { client.cancel(); remote.cancel() }
                         }
-                        up()
-                        down(extra: rest)
+                        func recvMore() {
+                            remote.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { data, _, done, err in
+                                if let data, !data.isEmpty { handle(data, done: done) }
+                                else if done || err != nil { client.cancel(); remote.cancel() }
+                                else { recvMore() }
+                            }
+                        }
+                        if !rest.isEmpty {
+                            handle(rest, done: saltDone)
+                        } else if saltDone {
+                            client.cancel(); remote.cancel()
+                        } else {
+                            recvMore()
+                        }
                     }
                 })
             } catch {
                 client.cancel(); remote.cancel()
             }
-        }
-        remote.start(queue: queue)
+        }, onFail: { _ in
+            client.cancel()
+        })
     }
 
     // MARK: - SOCKS5 upstream
@@ -1334,42 +1681,38 @@ final class UpstreamBridge {
         guard let password = node.password, !password.isEmpty else {
             client.cancel(); return
         }
-        let params = TrojanProtocol.tlsParameters(
-            sni: node.effectiveSNI,
-            skipCertVerify: node.skipCertVerify,
-            queue: queue,
-            interface: preferredOutboundInterface
-        )
-        let remote = NWConnection(to: endpoint(), using: params)
-        remote.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
+        let sni = node.effectiveSNI
+        let skipVerify = node.skipCertVerify
+        dialRemote(
+            makeParams: { iface in
+                TrojanProtocol.tlsParameters(sni: sni, skipCertVerify: skipVerify, queue: self.queue, interface: iface)
+            },
+            onReady: { [weak self] remote in
+                guard let self else { client.cancel(); remote.cancel(); return }
                 let frame = TrojanProtocol.encodeRequest(password: password, host: host, port: port, initialPayload: seed)
                 remote.send(content: frame, completion: .contentProcessed { err in
                     guard err == nil else { client.cancel(); remote.cancel(); return }
                     self.pipe(client, remote)
                 })
-            case .failed:
-                client.cancel(); remote.cancel()
-            default:
-                break
+            },
+            onFail: { _ in
+                client.cancel()
             }
-        }
-        remote.start(queue: queue)
+        )
     }
 
     private func vless(client: NWConnection, host: String, port: Int, seed: Data) {
         guard let uuid = node.uuid, !uuid.isEmpty else {
             client.cancel(); return
         }
-        let params = VLESSProtocol.transportParameters(node: node, queue: queue, interface: preferredOutboundInterface)
-        let remote = NWConnection(to: endpoint(), using: params)
+        let currentNode = node
         let reader = VLESSProtocol.ResponseReader()
-        remote.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
+        dialRemote(
+            makeParams: { iface in
+                VLESSProtocol.transportParameters(node: currentNode, queue: self.queue, interface: iface)
+            },
+            onReady: { [weak self] remote in
+                guard let self else { client.cancel(); remote.cancel(); return }
                 guard let frame = try? VLESSProtocol.encodeRequest(uuid: uuid, host: host, port: port, initialPayload: seed) else {
                     client.cancel(); remote.cancel(); return
                 }
@@ -1377,13 +1720,11 @@ final class UpstreamBridge {
                     guard err == nil else { client.cancel(); remote.cancel(); return }
                     self.pipeVLESS(client: client, remote: remote, reader: reader)
                 })
-            case .failed:
-                client.cancel(); remote.cancel()
-            default:
-                break
+            },
+            onFail: { _ in
+                client.cancel()
             }
-        }
-        remote.start(queue: queue)
+        )
     }
 
     private func pipeVLESS(client: NWConnection, remote: NWConnection, reader: VLESSProtocol.ResponseReader) {

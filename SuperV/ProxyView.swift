@@ -236,9 +236,14 @@ struct ProxyView: View {
 
             // Quiet inline connectivity status pill (ONLY shown when connected — zero home clutter!)
             if vpn.status == .connected {
+                let critical = vpn.hasCriticalConnectivityFailure
                 let failed = !vpn.connectivityFailedResults.isEmpty
-                let dotColor: Color = vpn.isProbingConnectivity ? SuperVTheme.tint : (failed ? SuperVTheme.warning : SuperVTheme.success)
-                let bgColor: Color = vpn.isProbingConnectivity ? SuperVTheme.fill : (failed ? SuperVTheme.warning.opacity(0.14) : SuperVTheme.successWash)
+                let dotColor: Color = vpn.isProbingConnectivity
+                    ? SuperVTheme.tint
+                    : (critical ? SuperVTheme.danger : (failed ? SuperVTheme.warning : SuperVTheme.success))
+                let bgColor: Color = vpn.isProbingConnectivity
+                    ? SuperVTheme.fill
+                    : (critical ? SuperVTheme.danger.opacity(0.14) : (failed ? SuperVTheme.warning.opacity(0.14) : SuperVTheme.successWash))
                 let label = vpn.isProbingConnectivity
                     ? "正在检测网络连通…"
                     : (vpn.connectivityStatusText.isEmpty ? "隧道运行中 · 点击测连通" : vpn.connectivityStatusText)

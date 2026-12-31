@@ -22,8 +22,36 @@ enum TunnelProbe {
     static func run(
         node: ProxyNode,
         proxyPort: UInt16,
-        socksPort: UInt16
+        socksPort: UInt16,
+        routingMode: RoutingMode = .rule
     ) async -> Outcome {
+        let http = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: .init(rawValue: proxyPort)!))
+        let socks = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: .init(rawValue: socksPort)!))
+
+        if routingMode == .direct {
+            async let baiduCheck = httpsCheck(url: URL(string: "https://www.baidu.com/")!, proxy: http)
+            async let googleCheck = httpsCheck(url: URL(string: "https://www.google.com/")!, proxy: http)
+            async let githubHTTPCheck = httpsCheck(url: URL(string: "https://github.com/")!, proxy: http)
+            async let wechatHTTPCheck = apiCheck(.wechat, proxy: http)
+            async let githubSOCKSCheck = httpsCheck(url: URL(string: "https://github.com/")!, proxy: socks)
+            async let wechatSOCKSCheck = apiCheck(.wechat, proxy: socks)
+            let (baidu, google, githubHTTP, wechatHTTP, githubSocks, wechatSocks) = await (
+                baiduCheck, googleCheck, githubHTTPCheck, wechatHTTPCheck, githubSOCKSCheck, wechatSOCKSCheck
+            )
+            return Outcome(
+                nodeTCP: "跳过（直连模式）",
+                handshake: "跳过（直连模式）",
+                localProxy: baidu.detail,
+                baidu: baidu.detail,
+                google: google.detail,
+                github: githubHTTP.detail,
+                wechat: wechatHTTP.detail,
+                githubSOCKS: githubSocks.detail,
+                wechatSOCKS: wechatSocks.detail,
+                ok: [baidu, githubHTTP, wechatHTTP, githubSocks, wechatSocks].allSatisfy(\.ok)
+            )
+        }
+
         // Prefer tunnel-resolved IPv4 dial host (same address excluded from utun).
         let dialHost = AppGroup.defaults.string(forKey: "upstreamDialHost") ?? node.server
 
@@ -44,8 +72,6 @@ enum TunnelProbe {
         }
 
         async let handshakeCheck = ss2022Handshake(node: node, dialHost: dialHost, interface: interface)
-        let http = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: .init(rawValue: proxyPort)!))
-        let socks = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: .init(rawValue: socksPort)!))
         async let baiduCheck = httpsCheck(url: URL(string: "https://www.baidu.com/")!, proxy: http)
         async let googleCheck = httpsCheck(url: URL(string: "https://www.google.com/")!, proxy: http)
         async let githubHTTPCheck = httpsCheck(url: URL(string: "https://github.com/")!, proxy: http)

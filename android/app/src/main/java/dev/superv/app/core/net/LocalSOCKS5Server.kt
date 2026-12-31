@@ -213,8 +213,9 @@ class LocalSOCKS5Server(
         if (decision.action == RuleAction.REJECT) return
 
         val startMs = System.currentTimeMillis()
+        val directTarget = if (isRawIP) rawHost else effectiveHost
         val remote = when (decision.action) {
-            RuleAction.DIRECT -> dialer.dialDirect(effectiveHost, targetPort, initialPayload)
+            RuleAction.DIRECT -> dialer.dialDirect(directTarget, targetPort, initialPayload)
             RuleAction.PROXY -> dialer.dialNode(node, effectiveHost, targetPort, initialPayload)
             RuleAction.REJECT -> return
         }

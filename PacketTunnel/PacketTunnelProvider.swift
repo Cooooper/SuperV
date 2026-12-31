@@ -11,6 +11,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var ruleEngine = RuleEngine.loadFromAppGroup()
     private let fakeIPPool = FakeIPPool(capacity: 4096)
     private var activeNode: ProxyNode?
+    private var currentRemoteIP: String?
     private let proxyPort: UInt16 = 18888
     private let socksPort: UInt16 = 18889
     private let socksProbePort: UInt16 = 18890
@@ -48,51 +49,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
         func configureTunnel(remoteIP: String?) {
             let tunnelIP = remoteIP ?? "1.1.1.1"
-            let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: tunnelIP)
-            settings.mtu = NSNumber(value: TunnelForwardingConfiguration.tunnelMTU)
-
-            // No system HTTP proxy: on iOS 26, matchDomains=[""] proxy caused
-            // packetFlow to see almost no app TCP (syn=0, socksAccept=0) while
-            // in-extension L7 probes stayed green. Full L3 via hev is enough;
-            // LocalHTTPProxy still listens for TunnelProbe CONNECT checks.
-            settings.proxySettings = nil
+            let settings = self.buildNetworkSettings(remoteIP: remoteIP)
             let proxyHost = "127.0.0.1"
-
-            // Resolve through the tunnel's HTTPS path while UDP relay is unavailable.
-            // Bootstrap by IP so the resolver does not need a separate DNS lookup.
-            let dns = NEDNSOverHTTPSSettings(servers: ["223.5.5.5", "223.6.6.6"])
-            dns.serverURL = URL(string: "https://cloudflare-dns.com/dns-query")
-            dns.matchDomains = [""]
-            settings.dnsSettings = dns
-
             self.socksBindHost = "127.0.0.1"
-
-            let ipv4 = NEIPv4Settings(addresses: [tunnelLocalIPv4], subnetMasks: ["255.255.255.0"])
-            // Claim default + explicit 0.0.0.0/1 and 128.0.0.0/1 (Clash/Surge style)
-            // so app sockets reliably enter packetFlow on newer iOS.
-            ipv4.includedRoutes = [
-                NEIPv4Route.default(),
-                NEIPv4Route(destinationAddress: "0.0.0.0", subnetMask: "128.0.0.0"),
-                NEIPv4Route(destinationAddress: "128.0.0.0", subnetMask: "128.0.0.0"),
-            ]
-            var excluded = [
-                NEIPv4Route(destinationAddress: "10.0.0.0", subnetMask: "255.0.0.0"),
-                NEIPv4Route(destinationAddress: "172.16.0.0", subnetMask: "255.240.0.0"),
-                NEIPv4Route(destinationAddress: "192.168.0.0", subnetMask: "255.255.0.0"),
-                NEIPv4Route(destinationAddress: "127.0.0.0", subnetMask: "255.0.0.0"),
-                // Keep tunnel-local /24 off the "send into tunnel" path for host sockets.
-                NEIPv4Route(destinationAddress: "198.18.0.0", subnetMask: "255.255.255.0"),
-            ]
-            if let remoteIP {
-                excluded.append(NEIPv4Route(destinationAddress: remoteIP, subnetMask: "255.255.255.255"))
-            }
-            ipv4.excludedRoutes = excluded
-            settings.ipv4Settings = ipv4
-
-            // Known-good L3 (socksAccept>0, Safari baidu OK) used ipv6Settings=nil.
-            // Claiming IPv6 default without include-all entitlement correlated with
-            // syn=0 / TLS fail on Pro Max; keep IPv4-only tunnel routes for now.
-            settings.ipv6Settings = nil
+            self.currentRemoteIP = remoteIP
 
             self.setTunnelNetworkSettings(settings) { [weak self] error in
                 if let error {
@@ -219,6 +179,53 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         #endif
     }
 
+    private func buildNetworkSettings(remoteIP: String?) -> NEPacketTunnelNetworkSettings {
+        let tunnelIP = remoteIP ?? "1.1.1.1"
+        let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: tunnelIP)
+        settings.mtu = NSNumber(value: TunnelForwardingConfiguration.tunnelMTU)
+
+        // No system HTTP proxy: on iOS 26, matchDomains=[""] proxy caused
+        // packetFlow to see almost no app TCP (syn=0, socksAccept=0) while
+        // in-extension L7 probes stayed green. Full L3 via hev is enough;
+        // LocalHTTPProxy still listens for TunnelProbe CONNECT checks.
+        settings.proxySettings = nil
+
+        // Resolve through the tunnel's HTTPS path while UDP relay is unavailable.
+        // Bootstrap by IP so the resolver does not need a separate DNS lookup.
+        let dns = NEDNSOverHTTPSSettings(servers: ["223.5.5.5", "223.6.6.6"])
+        dns.serverURL = URL(string: "https://cloudflare-dns.com/dns-query")
+        dns.matchDomains = [""]
+        settings.dnsSettings = dns
+
+        let ipv4 = NEIPv4Settings(addresses: [tunnelLocalIPv4], subnetMasks: ["255.255.255.0"])
+        // Claim default + explicit 0.0.0.0/1 and 128.0.0.0/1 (Clash/Surge style)
+        // so app sockets reliably enter packetFlow on newer iOS.
+        ipv4.includedRoutes = [
+            NEIPv4Route.default(),
+            NEIPv4Route(destinationAddress: "0.0.0.0", subnetMask: "128.0.0.0"),
+            NEIPv4Route(destinationAddress: "128.0.0.0", subnetMask: "128.0.0.0"),
+        ]
+        var excluded = [
+            NEIPv4Route(destinationAddress: "10.0.0.0", subnetMask: "255.0.0.0"),
+            NEIPv4Route(destinationAddress: "172.16.0.0", subnetMask: "255.240.0.0"),
+            NEIPv4Route(destinationAddress: "192.168.0.0", subnetMask: "255.255.0.0"),
+            NEIPv4Route(destinationAddress: "127.0.0.0", subnetMask: "255.0.0.0"),
+            // Keep tunnel-local /24 off the "send into tunnel" path for host sockets.
+            NEIPv4Route(destinationAddress: "198.18.0.0", subnetMask: "255.255.255.0"),
+        ]
+        if let remoteIP, IPv4Address(remoteIP) != nil {
+            excluded.append(NEIPv4Route(destinationAddress: remoteIP, subnetMask: "255.255.255.255"))
+        }
+        ipv4.excludedRoutes = excluded
+        settings.ipv4Settings = ipv4
+
+        // Known-good L3 (socksAccept>0, Safari baidu OK) used ipv6Settings=nil.
+        // Claiming IPv6 default without include-all entitlement correlated with
+        // syn=0 / TLS fail on Pro Max; keep IPv4-only tunnel routes for now.
+        settings.ipv6Settings = nil
+        return settings
+    }
+
     private func startAutomaticProbe(node: ProxyNode) {
         probeLock.withLock {
             automaticProbe?.cancel()
@@ -229,7 +236,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                     return
                 }
                 guard let self, !Task.isCancelled else { return }
-                let result = await TunnelProbe.run(node: node, proxyPort: self.proxyPort, socksPort: self.socksProbePort)
+                let result = await TunnelProbe.run(
+                    node: node,
+                    proxyPort: self.proxyPort,
+                    socksPort: self.socksProbePort,
+                    routingMode: self.ruleEngine.mode
+                )
                 self.probeLock.withLock {
                     guard !Task.isCancelled, let data = try? JSONEncoder().encode(result) else { return }
                     AppGroup.defaults.set(data, forKey: AppGroup.Key.lastProbeJSON)
@@ -680,6 +692,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         proxyServer = nil
         bridge = nil
         activeNode = nil
+        currentRemoteIP = nil
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
@@ -709,6 +722,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 ruleEngine.setMode(mode)
                 AppGroup.defaults.set(mode.rawValue, forKey: AppGroup.Key.routingMode)
                 AppGroup.defaults.synchronize()
+                if let node = activeNode {
+                    cancelAutomaticProbe()
+                    startAutomaticProbe(node: node)
+                }
                 completionHandler?(Data("ok".utf8))
             } else {
                 completionHandler?(Data("invalid-mode".utf8))
@@ -738,7 +755,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             Task {
                 let result = await TunnelProbe.run(
-                    node: node, proxyPort: self.proxyPort, socksPort: self.socksProbePort
+                    node: node,
+                    proxyPort: self.proxyPort,
+                    socksPort: self.socksProbePort,
+                    routingMode: self.ruleEngine.mode
                 )
                 completionHandler?(try? JSONEncoder().encode(result))
             }
@@ -755,15 +775,35 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             activeNode = node
             AppGroup.defaults.set(nodeID, forKey: AppGroup.Key.selectedNodeID)
             AppGroup.defaults.synchronize()
+            cancelAutomaticProbe()
             self.resolveIPv4(host: node.server) { [weak self] ip in
-                guard let self else { return }
+                guard let self else {
+                    completionHandler?(Data("err".utf8))
+                    return
+                }
                 let dial = ip ?? node.server
-                self.proxyServer?.replaceUpstream(node, dialHost: dial)
-                self.bridge?.replaceUpstream(node, dialHost: dial)
-                AppGroup.defaults.set(dial, forKey: "upstreamDialHost")
-                AppGroup.defaults.synchronize()
-                TrafficLogStore.append(TrafficEvent(host: dial, port: node.port, method: "TUNNEL", note: "switch \(node.name)"))
-                completionHandler?(Data("ok".utf8))
+                let applyUpstream = {
+                    self.proxyServer?.replaceUpstream(node, dialHost: dial)
+                    self.bridge?.replaceUpstream(node, dialHost: dial)
+                    AppGroup.defaults.set(dial, forKey: "upstreamDialHost")
+                    AppGroup.defaults.synchronize()
+                    TrafficLogStore.append(TrafficEvent(host: dial, port: node.port, method: "TUNNEL", note: "switch \(node.name)"))
+                    self.startAutomaticProbe(node: node)
+                    completionHandler?(Data("ok".utf8))
+                }
+                if let ip, ip != self.currentRemoteIP {
+                    let settings = self.buildNetworkSettings(remoteIP: ip)
+                    self.setTunnelNetworkSettings(settings) { [weak self] error in
+                        if let error {
+                            NSLog("SuperV switchNode setTunnelNetworkSettings error: %@", String(describing: error))
+                        } else {
+                            self?.currentRemoteIP = ip
+                        }
+                        applyUpstream()
+                    }
+                } else {
+                    applyUpstream()
+                }
             }
             return
         }

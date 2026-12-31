@@ -73,7 +73,12 @@ final class LocalHTTPProxy {
     }
 
     /// Default path first, then one timed fallback to cellular. Never oscillate.
-    private func dialUpstream(onReady: @escaping (NWConnection) -> Void, onFail: @escaping () -> Void) {
+    private func dialEndpoint(
+        _ endpoint: NWEndpoint,
+        makeParams: @escaping (NWInterface.InterfaceType?) -> NWParameters,
+        onReady: @escaping (NWConnection) -> Void,
+        onFail: @escaping () -> Void
+    ) {
         final class DialBox {
             var finished = false
             var conn: NWConnection?
@@ -91,7 +96,7 @@ final class LocalHTTPProxy {
             onFail()
         }
         func attempt(_ iface: NWInterface.InterfaceType?, allowFallback: Bool) {
-            let remote = NWConnection(to: upstreamEndpoint(), using: upstreamTCPParams(interface: iface))
+            let remote = NWConnection(to: endpoint, using: makeParams(iface))
             box.conn = remote
             remote.stateUpdateHandler = { state in
                 guard !box.finished, box.conn === remote else { return }
@@ -136,6 +141,18 @@ final class LocalHTTPProxy {
         attempt(nil, allowFallback: false)
         #endif
         queue.asyncAfter(deadline: .now() + 12) { finishFail() }
+    }
+
+    private func dialUpstream(
+        makeParams: @escaping (NWInterface.InterfaceType?) -> NWParameters,
+        onReady: @escaping (NWConnection) -> Void,
+        onFail: @escaping () -> Void
+    ) {
+        dialEndpoint(upstreamEndpoint(), makeParams: makeParams, onReady: onReady, onFail: onFail)
+    }
+
+    private func dialUpstream(onReady: @escaping (NWConnection) -> Void, onFail: @escaping () -> Void) {
+        dialUpstream(makeParams: { self.upstreamTCPParams(interface: $0) }, onReady: onReady, onFail: onFail)
     }
 
     func start() throws {
@@ -328,11 +345,18 @@ final class LocalHTTPProxy {
         guard let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else {
             client.cancel(); return
         }
-        let remote = NWConnection(to: NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: nwPort), using: .tcp)
-        remote.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
+        let target = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: nwPort)
+        dialEndpoint(
+            target,
+            makeParams: { iface in
+                let params = NWParameters.tcp
+                params.prohibitExpensivePaths = false
+                params.prohibitConstrainedPaths = false
+                if let iface { params.requiredInterfaceType = iface }
+                return params
+            },
+            onReady: { [weak self] remote in
+                guard let self else { client.cancel(); remote.cancel(); return }
                 if isConnect {
                     let okResp = Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)
                     client.send(content: okResp, completion: .contentProcessed { err in
@@ -350,13 +374,11 @@ final class LocalHTTPProxy {
                         self.pipe(client, remote)
                     })
                 }
-            case .failed:
-                client.cancel(); remote.cancel()
-            default:
-                break
+            },
+            onFail: {
+                client.cancel()
             }
-        }
-        remote.start(queue: queue)
+        )
     }
 
     // MARK: - Trojan upstream (TLS + SHA224 header)
@@ -372,16 +394,14 @@ final class LocalHTTPProxy {
         guard let password = upstream.password, !password.isEmpty else {
             client.cancel(); return
         }
-        let params = TrojanProtocol.tlsParameters(
-            sni: upstream.effectiveSNI,
-            skipCertVerify: upstream.skipCertVerify,
-            queue: queue
-        )
-        let remote = NWConnection(to: upstreamEndpoint(), using: params)
-        remote.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
+        let sni = upstream.effectiveSNI
+        let skipVerify = upstream.skipCertVerify
+        dialUpstream(
+            makeParams: { iface in
+                TrojanProtocol.tlsParameters(sni: sni, skipCertVerify: skipVerify, queue: self.queue, interface: iface)
+            },
+            onReady: { [weak self] remote in
+                guard let self else { client.cancel(); remote.cancel(); return }
                 var initial = Data()
                 if let firstRequest { initial.append(firstRequest) }
                 initial.append(leftover)
@@ -403,13 +423,11 @@ final class LocalHTTPProxy {
                         self.pipe(client, remote)
                     }
                 })
-            case .failed:
-                client.cancel(); remote.cancel()
-            default:
-                break
+            },
+            onFail: {
+                client.cancel()
             }
-        }
-        remote.start(queue: queue)
+        )
     }
 
     // MARK: - VLESS upstream (v0 over TLS or TCP)
@@ -425,14 +443,14 @@ final class LocalHTTPProxy {
         guard let uuid = upstream.uuid, !uuid.isEmpty else {
             client.cancel(); return
         }
-        let params = VLESSProtocol.transportParameters(node: upstream, queue: queue)
-        let remote = NWConnection(to: upstreamEndpoint(), using: params)
+        let currentNode = upstream
         let reader = VLESSProtocol.ResponseReader()
-
-        remote.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
+        dialUpstream(
+            makeParams: { iface in
+                VLESSProtocol.transportParameters(node: currentNode, queue: self.queue, interface: iface)
+            },
+            onReady: { [weak self] remote in
+                guard let self else { client.cancel(); remote.cancel(); return }
                 var initial = Data()
                 if let firstRequest { initial.append(firstRequest) }
                 initial.append(leftover)
@@ -456,13 +474,11 @@ final class LocalHTTPProxy {
                         self.pipeVLESS(client: client, remote: remote, reader: reader)
                     }
                 })
-            case .failed:
-                client.cancel(); remote.cancel()
-            default:
-                break
+            },
+            onFail: {
+                client.cancel()
             }
-        }
-        remote.start(queue: queue)
+        )
     }
 
     private func pipeVLESS(client: NWConnection, remote: NWConnection, reader: VLESSProtocol.ResponseReader) {
@@ -838,14 +854,8 @@ final class LocalHTTPProxy {
         let master = ShadowsocksAEAD.masterKey(password: password, cipher: cipher)
         let encryptor = ShadowsocksAEAD.Encryptor(cipher: cipher, masterKey: master)
 
-        let remote = NWConnection(to: upstreamEndpoint(), using: upstreamTCPParams())
-        remote.start(queue: queue)
-        remote.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            guard case .ready = state else {
-                if case .failed = state { client.cancel() }
-                return
-            }
+        dialUpstream(onReady: { [weak self] remote in
+            guard let self else { client.cancel(); remote.cancel(); return }
             do {
                 let addr = ShadowsocksAEAD.encodeAddress(host: host, port: port)
                 var payload = Data()
@@ -863,42 +873,46 @@ final class LocalHTTPProxy {
                         NSLog("ss send err \(err)")
                         client.cancel(); remote.cancel(); return
                     }
-                    // Read salt from server then decrypt stream
-                    remote.receive(minimumIncompleteLength: cipher.saltLen, maximumLength: cipher.saltLen) { saltData, _, _, error in
-                        guard error == nil, let saltData, saltData.count == cipher.saltLen else {
-                            client.cancel(); remote.cancel(); return
-                        }
-                        let decryptor = ShadowsocksAEAD.Decryptor(cipher: cipher, masterKey: master, salt: saltData)
-                        let finishSetup = {
-                            if isConnect {
-                                let okResp = Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)
-                                client.send(content: okResp, completion: .contentProcessed { _ in
-                                    self.pipeSS(client: client, remote: remote, encryptor: encryptor, decryptor: decryptor)
-                                })
-                            } else {
-                                self.pipeSS(client: client, remote: remote, encryptor: encryptor, decryptor: decryptor)
-                            }
-                        }
-                        finishSetup()
+                    // Reply 200 and start client -> remote pumping immediately; reading server salt
+                    // runs in parallel so HTTPS/TLS never deadlocks waiting for server-first bytes.
+                    let startBidirectional = {
+                        self.pipeSS(
+                            client: client,
+                            remote: remote,
+                            cipher: cipher,
+                            masterKey: master,
+                            encryptor: encryptor
+                        )
+                    }
+                    if isConnect {
+                        let okResp = Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)
+                        client.send(content: okResp, completion: .contentProcessed { sendErr in
+                            guard sendErr == nil else { client.cancel(); remote.cancel(); return }
+                            startBidirectional()
+                        })
+                    } else {
+                        startBidirectional()
                     }
                 })
             } catch {
                 NSLog("ss handshake err \(error)")
                 client.cancel(); remote.cancel()
             }
-        }
+        }, onFail: {
+            client.cancel()
+        })
     }
 
     private func pipeSS(
         client: NWConnection,
         remote: NWConnection,
-        encryptor: ShadowsocksAEAD.Encryptor,
-        decryptor: ShadowsocksAEAD.Decryptor
+        cipher: ShadowsocksAEAD.Cipher,
+        masterKey: Data,
+        encryptor: ShadowsocksAEAD.Encryptor
     ) {
         // client -> remote (encrypt)
         func pumpUp() {
-            client.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, isComplete, error in
-                guard let self else { return }
+            client.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { data, _, isComplete, error in
                 if let data, !data.isEmpty {
                     do {
                         let sealed = try encryptor.seal(data)
@@ -919,10 +933,17 @@ final class LocalHTTPProxy {
                 }
             }
         }
-        // remote -> client (decrypt)
-        func pumpDown() {
-            remote.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { data, _, isComplete, error in
-                if let data, !data.isEmpty {
+        // remote -> client (read salt lazily on first response, then decrypt)
+        func startDown() {
+            remote.receive(minimumIncompleteLength: cipher.saltLen, maximumLength: 64 * 1024) { saltChunk, _, saltComplete, error in
+                guard error == nil, let saltChunk, saltChunk.count >= cipher.saltLen else {
+                    client.cancel(); remote.cancel(); return
+                }
+                let salt = Data(saltChunk.prefix(cipher.saltLen))
+                let rest = Data(saltChunk.dropFirst(cipher.saltLen))
+                let decryptor = ShadowsocksAEAD.Decryptor(cipher: cipher, masterKey: masterKey, salt: salt)
+
+                func handle(_ data: Data, isComplete: Bool) {
                     do {
                         let plain = try decryptor.feed(data)
                         if plain.isEmpty {
@@ -939,7 +960,23 @@ final class LocalHTTPProxy {
                     } catch {
                         client.cancel(); remote.cancel()
                     }
-                } else if isComplete || error != nil {
+                }
+
+                func pumpDown() {
+                    remote.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { data, _, isComplete, err in
+                        if let data, !data.isEmpty {
+                            handle(data, isComplete: isComplete)
+                        } else if isComplete || err != nil {
+                            client.cancel(); remote.cancel()
+                        } else {
+                            pumpDown()
+                        }
+                    }
+                }
+
+                if !rest.isEmpty {
+                    handle(rest, isComplete: saltComplete)
+                } else if saltComplete {
                     client.cancel(); remote.cancel()
                 } else {
                     pumpDown()
@@ -947,7 +984,7 @@ final class LocalHTTPProxy {
             }
         }
         pumpUp()
-        pumpDown()
+        startDown()
     }
 
     // MARK: - HTTP upstream proxy

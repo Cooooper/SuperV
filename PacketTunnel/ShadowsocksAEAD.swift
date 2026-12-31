@@ -76,11 +76,20 @@ enum ShadowsocksAEAD {
         }
 
         func seal(_ plaintext: Data) throws -> Data {
-            // length chunk + payload chunk
-            var lenBE = UInt16(plaintext.count).bigEndian
-            let lenData = Data(bytes: &lenBE, count: 2)
-            var out = try sealChunk(lenData)
-            out.append(try sealChunk(plaintext))
+            guard !plaintext.isEmpty else { return Data() }
+            // SIP004 caps each AEAD payload chunk at 0x3FFF (16383) bytes.
+            let maxChunk = 0x3FFF
+            var out = Data()
+            var offset = 0
+            while offset < plaintext.count {
+                let end = min(offset + maxChunk, plaintext.count)
+                let slice = plaintext.subdata(in: offset..<end)
+                var lenBE = UInt16(slice.count).bigEndian
+                let lenData = Data(bytes: &lenBE, count: 2)
+                out.append(try sealChunk(lenData))
+                out.append(try sealChunk(slice))
+                offset = end
+            }
             return out
         }
 

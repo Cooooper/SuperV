@@ -22,6 +22,12 @@ enum MacProxyIntegrationTests {
             print("PASS: VLESS v0 codec, fragmented response reader, and loopback relay succeed")
             try testFakeIPDNSAndUDPRelay()
             print("PASS: Fake-IP DNS LRU pool and SOCKS5 UDP ASSOCIATE DNS interception succeed")
+            try testShadowsocksAEADLargeChunkAndHTTPSRelay()
+            print("PASS: SS AEAD chunks >16KB payloads per SIP004 and relays client-first HTTPS without deadlock")
+            try testDirectRawIPPreservesIPWithoutDNSLookup()
+            print("PASS: Direct L3 flow preserves rawIP despite unresolvable SNI and relays large payloads non-blocking")
+            try testSS2022LoopbackRelay()
+            print("PASS: SS2022 SIP022+SIP023 loopback relay succeeds end-to-end")
             try verifyHTTPUpstream(acceptsCONNECT: true)
             print("PASS: native SOCKS stream relays bytes through an authenticated HTTP upstream")
             try verifyHTTPUpstream(acceptsCONNECT: false)
@@ -530,6 +536,304 @@ enum MacProxyIntegrationTests {
         let fakeIP = ipBytes.map(String.init).joined(separator: ".")
         try require(FakeIPPool.isFakeIP(fakeIP), "UDP DNS reply did not return a Fake-IP: \(fakeIP)")
         try require(pool.lookupDomain(forIP: fakeIP) == "fake.example.com", "Fake-IP reverse map mismatch for \(fakeIP)")
+    }
+
+    private static func makeTLSClientHello(sni: String) -> Data {
+        let hostBytes = Array(sni.utf8)
+        var sniExt = [UInt8]()
+        let listLen = 1 + 2 + hostBytes.count
+        sniExt.append(contentsOf: [0x00, 0x00])
+        sniExt.append(contentsOf: [UInt8((listLen + 2) >> 8), UInt8((listLen + 2) & 0xFF)])
+        sniExt.append(contentsOf: [UInt8(listLen >> 8), UInt8(listLen & 0xFF)])
+        sniExt.append(0x00)
+        sniExt.append(contentsOf: [UInt8(hostBytes.count >> 8), UInt8(hostBytes.count & 0xFF)])
+        sniExt.append(contentsOf: hostBytes)
+
+        var body = [UInt8]()
+        body.append(contentsOf: [0x03, 0x03])
+        body.append(contentsOf: [UInt8](repeating: 0xBB, count: 32))
+        body.append(0x00)
+        body.append(contentsOf: [0x00, 0x02, 0x13, 0x01])
+        body.append(contentsOf: [0x01, 0x00])
+        body.append(contentsOf: [UInt8(sniExt.count >> 8), UInt8(sniExt.count & 0xFF)])
+        body.append(contentsOf: sniExt)
+
+        var hs = [UInt8]()
+        hs.append(0x01)
+        hs.append(contentsOf: [UInt8((body.count >> 16) & 0xFF), UInt8((body.count >> 8) & 0xFF), UInt8(body.count & 0xFF)])
+        hs.append(contentsOf: body)
+
+        var record = [UInt8]([0x16, 0x03, 0x01, UInt8(hs.count >> 8), UInt8(hs.count & 0xFF)])
+        record.append(contentsOf: hs)
+        return Data(record)
+    }
+
+    private static func testShadowsocksAEADLargeChunkAndHTTPSRelay() throws {
+        // 1. SIP004 chunking: >0x3FFF plaintext must split cleanly and round-trip through Decryptor.
+        let cipher = ShadowsocksAEAD.Cipher.aes256gcm
+        let password = "superv-aead-test-password"
+        let master = ShadowsocksAEAD.masterKey(password: password, cipher: cipher)
+        let enc = ShadowsocksAEAD.Encryptor(cipher: cipher, masterKey: master)
+        let dec = ShadowsocksAEAD.Decryptor(cipher: cipher, masterKey: master, salt: enc.salt)
+        let bigPlain = Data((0..<40_000).map { UInt8($0 & 0xFF) })
+        let sealed = try enc.seal(bigPlain)
+        let recovered = try dec.feed(sealed)
+        try require(recovered == bigPlain, "SS AEAD >16KB chunk round-trip mismatch")
+
+        // 2. Client-speaks-first SS AEAD server (simulating HTTPS): refuses to emit server salt
+        //    until it receives the client's application payload after the target address.
+        let queue = DispatchQueue(label: "SuperVMacTests.ssaead-server")
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: params)
+        let ready = DispatchSemaphore(value: 0)
+        var ssPort: UInt16 = 0
+        listener.stateUpdateHandler = { state in
+            if case .ready = state {
+                ssPort = listener.port?.rawValue ?? 0
+                ready.signal()
+            }
+        }
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: queue)
+            conn.receive(minimumIncompleteLength: cipher.saltLen, maximumLength: 64 * 1024) { chunk, _, _, err in
+                guard err == nil, let chunk, chunk.count >= cipher.saltLen else { conn.cancel(); return }
+                let clientSalt = Data(chunk.prefix(cipher.saltLen))
+                let serverDec = ShadowsocksAEAD.Decryptor(cipher: cipher, masterKey: master, salt: clientSalt)
+                let serverEnc = ShadowsocksAEAD.Encryptor(cipher: cipher, masterKey: master)
+                var plainBuf = Data()
+                func consume(_ data: Data) {
+                    do {
+                        plainBuf.append(try serverDec.feed(data))
+                        // Expect ATYP=0x03 domain header + client payload ("TLS-HELLO-443")
+                        if let marker = plainBuf.range(of: Data("TLS-HELLO-443".utf8)) {
+                            let payload = Data(plainBuf[marker.lowerBound...])
+                            var reply = serverEnc.salt
+                            reply.append(try serverEnc.seal(Data("AEAD-OK:".utf8) + payload))
+                            conn.send(content: reply, completion: .contentProcessed { _ in conn.cancel() })
+                            return
+                        }
+                        conn.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { more, _, done, e in
+                            if let more, !more.isEmpty { consume(more) }
+                            else if done || e != nil { conn.cancel() }
+                        }
+                    } catch {
+                        conn.cancel()
+                    }
+                }
+                consume(Data(chunk.dropFirst(cipher.saltLen)))
+            }
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel() }
+        try require(ready.wait(timeout: .now() + 5) == .success && ssPort > 0, "SS AEAD mock server did not start")
+
+        let node = ProxyNode(
+            name: "SS-AEAD-Fixture", type: "ss", server: "127.0.0.1", port: Int(ssPort),
+            password: password, cipher: "aes-256-gcm"
+        )
+        let httpPort = try availablePort()
+        let proxy = LocalHTTPProxy(port: httpPort, upstream: node)
+        try proxy.start()
+        defer { proxy.stop() }
+        try waitForPort(httpPort)
+
+        let socksPort = try availablePort()
+        let bridge = UpstreamBridge(
+            node: node, dialHost: "127.0.0.1", queue: DispatchQueue(label: "SuperVMacTests.ssaead-bridge"),
+            localHTTPPort: httpPort, ruleEngine: RuleEngine(mode: .global)
+        )
+        let socks = LocalSOCKS5Server(port: socksPort, bindHost: "127.0.0.1", bridge: bridge)
+        try socks.start()
+        defer { socks.stop() }
+
+        // 2a. Verify HTTP CONNECT path (LocalHTTPProxy.ssConnect) does not deadlock
+        let httpFD = try connectLoopback(port: httpPort)
+        defer { close(httpFD) }
+        try sendAll(httpFD, Data("CONNECT tls.example.com:443 HTTP/1.1\r\nHost: tls.example.com:443\r\n\r\n".utf8))
+        guard let ack = readExact(httpFD, count: 39), String(data: ack, encoding: .utf8)?.contains("200") == true else {
+            throw TestFailure("SS AEAD CONNECT did not immediately reply HTTP 200")
+        }
+        try sendAll(httpFD, Data("TLS-HELLO-443".utf8))
+        guard let resp1 = readExact(httpFD, count: 21), String(data: resp1, encoding: .utf8) == "AEAD-OK:TLS-HELLO-443" else {
+            throw TestFailure("SS AEAD HTTP CONNECT relay failed")
+        }
+
+        // 2b. Verify L3 SOCKS5 -> forwardThroughLocalHTTP -> SS AEAD path does not deadlock
+        let socksFD = try connectLoopback(port: socksPort)
+        defer { close(socksFD) }
+        try sendAll(socksFD, Data([0x05, 0x01, 0x00]))
+        try require(readExact(socksFD, count: 2) == Data([0x05, 0x00]), "SOCKS5 greet failed")
+        var req = Data([0x05, 0x01, 0x00])
+        req.append(ShadowsocksAEAD.encodeAddress(host: "tls.example.com", port: 443))
+        try sendAll(socksFD, req)
+        try require(readExact(socksFD, count: 10)?.prefix(2) == Data([0x05, 0x00]), "SOCKS5 CONNECT failed")
+        try sendAll(socksFD, Data("TLS-HELLO-443".utf8))
+        guard let resp2 = readExact(socksFD, count: 21), String(data: resp2, encoding: .utf8) == "AEAD-OK:TLS-HELLO-443" else {
+            throw TestFailure("SS AEAD L3 SOCKS relay failed")
+        }
+    }
+
+    private static func testDirectRawIPPreservesIPWithoutDNSLookup() throws {
+        // Loopback echo server simulating a raw IP target (like DoH 223.5.5.5:443)
+        let queue = DispatchQueue(label: "SuperVMacTests.direct-echo")
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: params)
+        let ready = DispatchSemaphore(value: 0)
+        var echoPort: UInt16 = 0
+        listener.stateUpdateHandler = { state in
+            if case .ready = state {
+                echoPort = listener.port?.rawValue ?? 0
+                ready.signal()
+            }
+        }
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: queue)
+            func echo() {
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { data, _, done, err in
+                    if let data, !data.isEmpty {
+                        conn.send(content: data, completion: .contentProcessed { e in
+                            if e != nil || done { conn.cancel() } else { echo() }
+                        })
+                    } else if done || err != nil {
+                        conn.cancel()
+                    } else {
+                        echo()
+                    }
+                }
+            }
+            echo()
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel() }
+        try require(ready.wait(timeout: .now() + 5) == .success && echoPort > 0, "direct echo server did not start")
+
+        // Upstream proxy is intentionally dead (:9) — direct mode must bypass it completely.
+        let deadNode = ProxyNode(name: "DeadProxy", type: "http", server: "127.0.0.1", port: 9)
+        let socksPort = try availablePort()
+        let bridge = UpstreamBridge(
+            node: deadNode,
+            dialHost: "127.0.0.1",
+            queue: DispatchQueue(label: "SuperVMacTests.direct-bridge"),
+            localHTTPPort: 18888,
+            ruleEngine: RuleEngine(mode: .direct)
+        )
+        let socks = LocalSOCKS5Server(port: socksPort, bindHost: "127.0.0.1", bridge: bridge)
+        try socks.start()
+        defer { socks.stop() }
+
+        let clientFD = try connectLoopback(port: socksPort)
+        defer { close(clientFD) }
+        try sendAll(clientFD, Data([0x05, 0x01, 0x00]))
+        try require(readExact(clientFD, count: 2) == Data([0x05, 0x00]), "direct SOCKS5 greet failed")
+        // Connect to raw IP 127.0.0.1:<echoPort>
+        var connectReq = Data([0x05, 0x01, 0x00])
+        connectReq.append(ShadowsocksAEAD.encodeAddress(host: "127.0.0.1", port: Int(echoPort)))
+        try sendAll(clientFD, connectReq)
+        try require(readExact(clientFD, count: 10)?.prefix(2) == Data([0x05, 0x00]), "direct SOCKS5 connect failed")
+
+        // Send a TLS ClientHello whose SNI cannot be resolved via DNS, followed by 64 KB payload.
+        // If directFD drops rawIP and calls resolveIPv4(sni), this immediately fails!
+        let hello = makeTLSClientHello(sni: "nonexistent-doh-sni.invalid")
+        let bulk = Data((0..<(64 * 1024)).map { UInt8(($0 * 7) & 0xFF) })
+        try sendAll(clientFD, hello)
+        try require(readExact(clientFD, count: hello.count) == hello, "direct rawIP echo did not preserve rawIP for unresolvable SNI")
+        try sendAll(clientFD, bulk)
+        try require(readExact(clientFD, count: bulk.count) == bulk, "direct FDPlainFlow 64KB echo mismatch")
+    }
+
+    private static func testSS2022LoopbackRelay() throws {
+        let method = Shadowsocks2022.Method.aes256
+        let iPSK = Data((0..<32).map { UInt8($0 + 1) })
+        let uPSK = Data((0..<32).map { UInt8($0 + 65) })
+        let password = "\(iPSK.base64EncodedString()):\(uPSK.base64EncodedString())"
+
+        let queue = DispatchQueue(label: "SuperVMacTests.ss2022-server")
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: params)
+        let ready = DispatchSemaphore(value: 0)
+        var ssPort: UInt16 = 0
+        listener.stateUpdateHandler = { state in
+            if case .ready = state {
+                ssPort = listener.port?.rawValue ?? 0
+                ready.signal()
+            }
+        }
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: queue)
+            conn.receive(minimumIncompleteLength: 75, maximumLength: 64 * 1024) { data, _, _, err in
+                guard err == nil, let data, data.count >= 75 else { conn.cancel(); return }
+                do {
+                    let reqSalt = Data(data.prefix(32))
+                    let eih = Data(data[32..<48])
+                    let expectedEIH = try Shadowsocks2022.makeIdentityHeader(iPSK: iPSK, nextPSK: uPSK, salt: reqSalt)
+                    guard eih == expectedEIH else { conn.cancel(); return }
+
+                    let reqDec = Shadowsocks2022.AEAD(sessionKey: Shadowsocks2022.sessionKey(psk: uPSK, salt: reqSalt))
+                    let fixedPlain = try reqDec.open(Data(data[48..<75]))
+                    guard fixedPlain.count == 11, fixedPlain[0] == 0x00 else { conn.cancel(); return }
+                    let varLen = Int(fixedPlain[9]) << 8 | Int(fixedPlain[10])
+                    guard data.count >= 75 + varLen + 16 else { conn.cancel(); return }
+                    let varPlain = try reqDec.open(Data(data[75..<(75 + varLen + 16)]))
+                    guard varPlain.count > 6, varPlain[0] == 0x03 else { conn.cancel(); return }
+                    let hlen = Int(varPlain[1])
+                    let padLen = Int(varPlain[4 + hlen]) << 8 | Int(varPlain[5 + hlen])
+                    let initPayload = Data(varPlain[(6 + hlen + padLen)...])
+
+                    // Build SIP022 server response
+                    let respSalt = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+                    let respEnc = Shadowsocks2022.AEAD(sessionKey: Shadowsocks2022.sessionKey(psk: uPSK, salt: respSalt))
+                    let replyPayload = Data("SS2022-OK:".utf8) + initPayload
+                    var respFixed = Data([0x01])
+                    var ts = UInt64(Date().timeIntervalSince1970).bigEndian
+                    withUnsafeBytes(of: &ts) { respFixed.append(contentsOf: $0) }
+                    respFixed.append(reqSalt)
+                    var firstLenBE = UInt16(replyPayload.count).bigEndian
+                    withUnsafeBytes(of: &firstLenBE) { respFixed.append(contentsOf: $0) }
+
+                    var wireResp = Data()
+                    wireResp.append(respSalt)
+                    wireResp.append(try respEnc.seal(respFixed))
+                    wireResp.append(try respEnc.seal(replyPayload))
+                    conn.send(content: wireResp, completion: .contentProcessed { _ in conn.cancel() })
+                } catch {
+                    conn.cancel()
+                }
+            }
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel() }
+        try require(ready.wait(timeout: .now() + 5) == .success && ssPort > 0, "SS2022 mock server did not start")
+
+        let node = ProxyNode(
+            name: "SS2022-Fixture", type: "ss", server: "127.0.0.1", port: Int(ssPort),
+            password: password, cipher: method.rawValue
+        )
+        let socksPort = try availablePort()
+        let bridge = UpstreamBridge(
+            node: node, dialHost: "127.0.0.1", queue: DispatchQueue(label: "SuperVMacTests.ss2022-bridge"),
+            localHTTPPort: 18888, ruleEngine: RuleEngine(mode: .global)
+        )
+        let socks = LocalSOCKS5Server(port: socksPort, bindHost: "127.0.0.1", bridge: bridge)
+        try socks.start()
+        defer { socks.stop() }
+
+        let fd = try connectLoopback(port: socksPort)
+        defer { close(fd) }
+        try sendAll(fd, Data([0x05, 0x01, 0x00]))
+        try require(readExact(fd, count: 2) == Data([0x05, 0x00]), "SS2022 SOCKS5 greet failed")
+        var req = Data([0x05, 0x01, 0x00])
+        req.append(ShadowsocksAEAD.encodeAddress(host: "ss2022.example.com", port: 443))
+        try sendAll(fd, req)
+        try require(readExact(fd, count: 10)?.prefix(2) == Data([0x05, 0x00]), "SS2022 SOCKS5 connect failed")
+        let hello = Data("CLIENT-HELLO-2022-DATA".utf8)
+        try sendAll(fd, hello)
+        let expected = Data("SS2022-OK:".utf8) + hello
+        guard let got = readExact(fd, count: expected.count), got == expected else {
+            throw TestFailure("SS2022 loopback relay response mismatch")
+        }
     }
 
     private struct TestFailure: Error, CustomStringConvertible {
