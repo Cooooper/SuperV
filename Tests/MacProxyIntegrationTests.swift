@@ -22,6 +22,12 @@ enum MacProxyIntegrationTests {
             print("PASS: VLESS v0 codec, fragmented response reader, and loopback relay succeed")
             try testFakeIPDNSAndUDPRelay()
             print("PASS: Fake-IP DNS LRU pool and SOCKS5 UDP ASSOCIATE DNS interception succeed")
+            try testTunnelDNSInterceptorAndFakeIPSuppression()
+            print("PASS: TunnelDNSHandler synthesizes Fake-IP A, suppresses proxy AAAA/HTTPS, and rejects NXDOMAIN with valid checksums")
+            try testPostQuantumMultiSegmentSNISniffing()
+            print("PASS: FirstPayloadCollector reassembles 2-segment post-quantum TLS ClientHello and replaces poisoned IP with SNI")
+            try testLegacySubscriptionRuleSelfHealing()
+            print("PASS: RuleEngine auto-repairs legacy cached bypass/adblock subscription rules")
             try testShadowsocksAEADLargeChunkAndHTTPSRelay()
             print("PASS: SS AEAD chunks >16KB payloads per SIP004 and relays client-first HTTPS without deadlock")
             try testDirectRawIPPreservesIPWithoutDNSLookup()
@@ -862,6 +868,229 @@ enum MacProxyIntegrationTests {
         guard let got = readExact(fd, count: expected.count), got == expected else {
             throw TestFailure("SS2022 loopback relay response mismatch")
         }
+    }
+
+    private static func buildDNSWireQuery(txID: UInt16, domain: String, qtype: UInt16) -> Data {
+        var q = Data([UInt8(txID >> 8), UInt8(txID & 0xFF), 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        for label in domain.split(separator: ".") {
+            let bytes = Array(label.utf8)
+            q.append(UInt8(bytes.count))
+            q.append(contentsOf: bytes)
+        }
+        q.append(0x00)
+        q.append(contentsOf: [UInt8(qtype >> 8), UInt8(qtype & 0xFF), 0x00, 0x01])
+        return q
+    }
+
+    private static func verifyIPv4AndUDPChecksums(_ pkt: Data) throws {
+        let bytes = [UInt8](pkt)
+        try require(bytes.count >= 28 && (bytes[0] >> 4) == 4 && bytes[9] == 17, "Invalid IPv4/UDP reply header")
+        let ipCheck = TunnelDNSHandler.onesComplementChecksum(bytes, offset: 0, length: 20, initialSum: 0)
+        try require(ipCheck == 0, "Invalid IPv4 header checksum: \(ipCheck)")
+        let udpLen = Int((UInt16(bytes[24]) << 8) | UInt16(bytes[25]))
+        try require(20 + udpLen == bytes.count, "UDP length mismatch")
+        var pseudo: UInt32 = 0
+        for i in stride(from: 12, to: 20, by: 2) {
+            pseudo += (UInt32(bytes[i]) << 8) | UInt32(bytes[i + 1])
+        }
+        pseudo += 17
+        pseudo += UInt32(udpLen)
+        let udpCheck = TunnelDNSHandler.onesComplementChecksum(bytes, offset: 20, length: udpLen, initialSum: pseudo)
+        try require(udpCheck == 0, "Invalid UDP checksum: \(udpCheck)")
+    }
+
+    private static func testTunnelDNSInterceptorAndFakeIPSuppression() throws {
+        let engine = RuleEngine(
+            mode: .rule,
+            subscriptionRules: [
+                RoutingRule(kind: .domainSuffix, pattern: "ads.example.com", action: .reject, raw: "DOMAIN-SUFFIX,ads.example.com,REJECT"),
+                RoutingRule(kind: .domainSuffix, pattern: "google.com", action: .proxy, raw: "DOMAIN-SUFFIX,google.com,PROXY"),
+                RoutingRule(kind: .final, pattern: "", action: .proxy, raw: "FINAL,PROXY"),
+            ]
+        )
+        let pool = FakeIPPool(capacity: 64)
+        let handler = TunnelDNSHandler(ruleEngine: engine, fakeIPPool: pool)
+        defer { handler.stop() }
+
+        let srcIP = Data([198, 18, 0, 1])
+        let dstIP = Data([198, 18, 0, 2])
+
+        // 1. Proxied A query -> Fake-IP 198.18.1.x
+        let aQuery = buildDNSWireQuery(txID: 0x1122, domain: "www.google.com", qtype: DNSMessage.typeA)
+        let aPkt = TunnelDNSHandler.buildIPv4UDPPacket(srcIP: srcIP, dstIP: dstIP, srcPort: 54321, dstPort: 53, payload: aQuery, ipID: 1)
+        var aReply: Data?
+        let handledA = handler.handleIPv4Packet(aPkt) { aReply = $0 }
+        try require(handledA && aReply != nil, "TunnelDNSHandler did not handle proxied A query")
+        try verifyIPv4AndUDPChecksums(aReply!)
+        let aDNS = Data(aReply![28...])
+        try require(aDNS.count >= 16 && aDNS[0] == 0x11 && aDNS[1] == 0x22, "DNS txID mismatch")
+        try require((aDNS[3] & 0x0F) == 0 && aDNS[7] == 1, "Expected NOERROR with 1 answer for A query")
+        let fakeIP = "\(aDNS[aDNS.count - 4]).\(aDNS[aDNS.count - 3]).\(aDNS[aDNS.count - 2]).\(aDNS[aDNS.count - 1])"
+        try require(FakeIPPool.isFakeIP(fakeIP) && fakeIP.hasPrefix("198.18.1."), "Expected Fake-IP in 198.18.1.x, got \(fakeIP)")
+        try require(pool.lookupDomain(forIP: fakeIP) == "www.google.com", "Fake-IP reverse lookup mismatch")
+
+        // 2. Proxied AAAA & HTTPS(65) -> empty NOERROR (prevents 5G IPv6 tunnel bypass & QUIC stall)
+        for qtype in [DNSMessage.typeAAAA, DNSMessage.typeHTTPS] {
+            let q = buildDNSWireQuery(txID: 0x3344, domain: "www.google.com", qtype: qtype)
+            let pkt = TunnelDNSHandler.buildIPv4UDPPacket(srcIP: srcIP, dstIP: dstIP, srcPort: 54322, dstPort: 53, payload: q, ipID: 2)
+            var reply: Data?
+            try require(handler.handleIPv4Packet(pkt) { reply = $0 } && reply != nil, "Did not intercept qtype=\(qtype)")
+            try verifyIPv4AndUDPChecksums(reply!)
+            let dns = Data(reply![28...])
+            try require((dns[3] & 0x0F) == 0 && dns[6] == 0 && dns[7] == 0, "Expected empty NOERROR for qtype=\(qtype)")
+        }
+
+        // 3. Rejected domain -> NXDOMAIN
+        let rejQ = buildDNSWireQuery(txID: 0x5566, domain: "ads.example.com", qtype: DNSMessage.typeA)
+        let rejPkt = TunnelDNSHandler.buildIPv4UDPPacket(srcIP: srcIP, dstIP: dstIP, srcPort: 54323, dstPort: 53, payload: rejQ, ipID: 3)
+        var rejReply: Data?
+        try require(handler.handleIPv4Packet(rejPkt) { rejReply = $0 } && rejReply != nil, "Did not handle reject query")
+        try verifyIPv4AndUDPChecksums(rejReply!)
+        try require((rejReply![28 + 3] & 0x0F) == 3, "Expected NXDOMAIN (RCODE=3) for rejected domain")
+    }
+
+    /// Build a realistic >1600B post-quantum TLS 1.3 ClientHello where a 1,216B key_share (0x0033)
+    /// precedes server_name (0x0000), simulating iOS 18+/26+ X25519MLKEM768 ClientHello split across 2 TCP packets.
+    private static func buildPostQuantumTLSClientHello(sni: String) -> Data {
+        let hostBytes = Array(sni.utf8)
+        var sniExt = Data()
+        let entryLen = UInt16(1 + 2 + hostBytes.count)
+        let listLen = entryLen
+        let sniPayloadLen = UInt16(2 + listLen)
+        sniExt.append(contentsOf: [0x00, 0x00]) // extension type: server_name
+        sniExt.append(contentsOf: [UInt8(sniPayloadLen >> 8), UInt8(sniPayloadLen & 0xFF)])
+        sniExt.append(contentsOf: [UInt8(listLen >> 8), UInt8(listLen & 0xFF)])
+        sniExt.append(0x00) // host_name
+        sniExt.append(contentsOf: [UInt8(hostBytes.count >> 8), UInt8(hostBytes.count & 0xFF)])
+        sniExt.append(contentsOf: hostBytes)
+
+        // 1,216-byte ML-KEM768 key_share extension placed BEFORE server_name
+        var keyShareExt = Data([0x00, 0x33]) // extension type: key_share
+        let ksLen: UInt16 = 1216
+        keyShareExt.append(contentsOf: [UInt8(ksLen >> 8), UInt8(ksLen & 0xFF)])
+        keyShareExt.append(Data(repeating: 0xAB, count: Int(ksLen)))
+
+        let extensions = keyShareExt + sniExt
+
+        var body = Data()
+        body.append(contentsOf: [0x03, 0x03]) // legacy_version TLS 1.2
+        body.append(Data(repeating: 0x11, count: 32)) // random
+        body.append(0x20) // session_id len = 32
+        body.append(Data(repeating: 0x22, count: 32))
+        body.append(contentsOf: [0x00, 0x04, 0x13, 0x01, 0x13, 0x02]) // cipher suites
+        body.append(contentsOf: [0x01, 0x00]) // compression methods
+        body.append(contentsOf: [UInt8(extensions.count >> 8), UInt8(extensions.count & 0xFF)])
+        body.append(extensions)
+
+        var handshake = Data([0x01]) // ClientHello
+        handshake.append(contentsOf: [UInt8((body.count >> 16) & 0xFF), UInt8((body.count >> 8) & 0xFF), UInt8(body.count & 0xFF)])
+        handshake.append(body)
+
+        var record = Data([0x16, 0x03, 0x01]) // Handshake record
+        record.append(contentsOf: [UInt8((handshake.count >> 8) & 0xFF), UInt8(handshake.count & 0xFF)])
+        record.append(handshake)
+        return record
+    }
+
+    private static func testPostQuantumMultiSegmentSNISniffing() throws {
+        let queue = DispatchQueue(label: "SuperVMacTests.pq-sni")
+        let listener = try NWListener(using: .tcp, on: .any)
+        let ready = DispatchSemaphore(value: 0)
+        let gotConnect = DispatchSemaphore(value: 0)
+        var upstreamPort: UInt16 = 0
+        var observedAuthority = ""
+        var observedPayloadLen = 0
+
+        listener.stateUpdateHandler = { state in
+            if case .ready = state {
+                upstreamPort = listener.port?.rawValue ?? 0
+                ready.signal()
+            }
+        }
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: queue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+                guard let data, let text = String(data: data, encoding: .utf8) else { conn.cancel(); return }
+                if let firstLine = text.components(separatedBy: "\r\n").first {
+                    let parts = firstLine.split(separator: " ")
+                    if parts.count >= 2 { observedAuthority = String(parts[1]) }
+                }
+                conn.send(content: Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8), completion: .contentProcessed { _ in
+                    func readBody() {
+                        conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { body, _, done, _ in
+                            if let body { observedPayloadLen += body.count }
+                            if observedPayloadLen >= 1300 || done {
+                                conn.send(content: Data("PQ-OK".utf8), completion: .contentProcessed { _ in
+                                    gotConnect.signal()
+                                    conn.cancel()
+                                })
+                            } else {
+                                readBody()
+                            }
+                        }
+                    }
+                    readBody()
+                })
+            }
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel() }
+        try require(ready.wait(timeout: .now() + 5) == .success && upstreamPort > 0, "Mock HTTP upstream did not start")
+
+        let node = ProxyNode(name: "PQ-Upstream", type: "http", server: "127.0.0.1", port: Int(upstreamPort))
+        let engine = RuleEngine(mode: .global)
+        let httpPort = try availablePort()
+        let localHTTP = LocalHTTPProxy(port: httpPort, upstream: node, dialHost: "127.0.0.1", ruleEngine: engine)
+        try localHTTP.start()
+        defer { localHTTP.stop() }
+
+        let socksPort = try availablePort()
+        let bridge = UpstreamBridge(
+            node: node, dialHost: "127.0.0.1", queue: DispatchQueue(label: "SuperVMacTests.pq-bridge"),
+            localHTTPPort: httpPort, ruleEngine: engine
+        )
+        let socks = LocalSOCKS5Server(port: socksPort, bindHost: "127.0.0.1", bridge: bridge)
+        try socks.start()
+        defer { socks.stop() }
+
+        let clientHello = buildPostQuantumTLSClientHello(sni: "www.google.com")
+        try require(clientHello.count > 1300, "Expected post-quantum ClientHello > 1300 bytes")
+        // Verify segment 1 alone does NOT contain SNI (proving why truncation previously failed!)
+        let seg1 = Data(clientHello.prefix(1100))
+        let seg2 = Data(clientHello.dropFirst(1100))
+        try require(SNISniffer.extractTLSSNI(from: seg1) == nil, "Segment 1 should be truncated before SNI")
+        try require(SNISniffer.extractTLSSNI(from: clientHello) == "www.google.com", "Full ClientHello SNI failed")
+
+        let fd = try connectLoopback(port: socksPort)
+        defer { close(fd) }
+        try sendAll(fd, Data([0x05, 0x01, 0x00]))
+        try require(readExact(fd, count: 2) == Data([0x05, 0x00]), "PQ SOCKS greet failed")
+        // Connect to poisoned raw IP 69.171.235.22:443
+        let req = Data([0x05, 0x01, 0x00, 0x01, 69, 171, 235, 22, 0x01, 0xBB])
+        try sendAll(fd, req)
+        try require(readExact(fd, count: 10)?.prefix(2) == Data([0x05, 0x00]), "PQ SOCKS connect failed")
+
+        // Send segment 1, sleep 30ms, then send segment 2 (simulating 2-packet MTU split)
+        try sendAll(fd, seg1)
+        usleep(30_000)
+        try sendAll(fd, seg2)
+
+        try require(gotConnect.wait(timeout: .now() + 5) == .success, "Upstream did not receive PQ CONNECT")
+        try require(observedAuthority == "www.google.com:443", "Expected SNI override www.google.com:443, got \(observedAuthority)")
+        try require(readExact(fd, count: 5) == Data("PQ-OK".utf8), "Expected PQ-OK relay response")
+    }
+
+    private static func testLegacySubscriptionRuleSelfHealing() throws {
+        let broken: [RoutingRule] = [
+            RoutingRule(kind: .domainSuffix, pattern: "baidu.com", action: .proxy, raw: "DOMAIN-SUFFIX,baidu.com,\\U0001F3AF 绕过代理", source: "subscription"),
+            RoutingRule(kind: .domainSuffix, pattern: "ad.example.com", action: .proxy, raw: "DOMAIN-SUFFIX,ad.example.com,\\U0001F6D1 广告过滤", source: "subscription"),
+            RoutingRule(kind: .domainSuffix, pattern: "google.com", action: .proxy, raw: "DOMAIN-SUFFIX,google.com,\\U0001F98A PROXY", source: "subscription"),
+        ]
+        let (healed, count) = RuleEngine.repairLegacySubscriptionRules(broken)
+        try require(count == 2, "Expected 2 repaired rules, got \(count)")
+        try require(healed[0].action == .direct, "Expected baidu.com healed to DIRECT")
+        try require(healed[1].action == .reject, "Expected ad.example.com healed to REJECT")
+        try require(healed[2].action == .proxy, "Expected google.com kept as PROXY")
     }
 
     private struct TestFailure: Error, CustomStringConvertible {

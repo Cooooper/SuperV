@@ -66,23 +66,30 @@ final class UpstreamBridge {
     /// Supports Fake-IP reverse lookup, passive TLS SNI / HTTP Host sniffing, and split routing (PROXY / DIRECT / REJECT).
     func startStream(clientFD: Int32, host: String, port: Int, seed: Data, event: TrafficEvent?) {
         let fakeResolved = fakeIPPool?.lookupDomain(forIP: host)
+        let isOrphanFakeIP = (fakeResolved == nil) && FakeIPPool.isFakeIP(host)
         let isRawIP = (fakeResolved == nil) && (RuleEngine.parseIPv4(host) != nil)
 
-        // When ruleEngine is active and the destination is a raw IP (typical L3 TUN flow),
-        // peek the first packet to recover TLS SNI / HTTP Host before evaluating domain rules.
+        // When ruleEngine is active and the destination is a raw IP (typical L3 TUN flow, or
+        // an orphaned Fake-IP from an OS cache entry), wait for the complete TLS ClientHello
+        // (including multi-segment post-quantum X25519MLKEM768) to recover SNI / HTTP Host.
         if ruleEngine != nil, isRawIP {
             let fl = fcntl(clientFD, F_GETFL, 0)
             _ = fcntl(clientFD, F_SETFL, fl | O_NONBLOCK)
             let collector = FirstPayloadCollector(
-                clientFD: clientFD, seed: seed, queue: queue, timeoutSeconds: 1.5
+                clientFD: clientFD, seed: seed, queue: queue, timeoutSeconds: 1.5, waitForTLSClientHello: true
             ) { [weak self] initialPayload in
                 guard let self else { Darwin.close(clientFD); return }
                 let sniffed = SNISniffer.extractHost(from: initialPayload)
+                if isOrphanFakeIP && sniffed == nil {
+                    // Never dial a non-routable orphaned Fake-IP (198.18.x.y) if SNI could not be recovered.
+                    Darwin.close(clientFD)
+                    return
+                }
                 let effectiveHost = sniffed ?? host
                 self.dispatchFDWithRules(
                     clientFD: clientFD,
                     effectiveHost: effectiveHost,
-                    rawIP: host,
+                    rawIP: isOrphanFakeIP ? nil : host,
                     port: port,
                     seed: initialPayload,
                     event: event
@@ -472,30 +479,59 @@ final class UpstreamBridge {
 
     /// Event-driven collector for the initial app payload (e.g. TLS ClientHello) using
     /// DispatchSourceRead + timer on the shared queue — zero blocked worker threads.
+    /// When `waitForTLSClientHello` is enabled, buffers across TCP segments until either SNI is
+    /// extracted or the full TLS handshake record arrives (crucial for iOS 18+/26+ post-quantum
+    /// X25519MLKEM768 ClientHellos exceeding a single 1500-byte MTU segment).
     private final class FirstPayloadCollector {
         private let clientFD: Int32
         private let queue: DispatchQueue
         private let timeoutSeconds: TimeInterval
+        private let waitForTLSClientHello: Bool
         private var buffer: Data
         private var completion: ((Data) -> Void)?
         private var readSource: DispatchSourceRead?
         private var timer: DispatchSourceTimer?
         private var retainedSelf: FirstPayloadCollector?
         private var finished = false
+        private var armedShortContinuation = false
+
+        private static let maxCollectedBytes = 16 * 1024
 
         init(clientFD: Int32, seed: Data, queue: DispatchQueue, timeoutSeconds: TimeInterval,
+             waitForTLSClientHello: Bool = false,
              completion: @escaping (Data) -> Void) {
             self.clientFD = clientFD
             self.buffer = seed
             self.queue = queue
             self.timeoutSeconds = timeoutSeconds
+            self.waitForTLSClientHello = waitForTLSClientHello
             self.completion = completion
+        }
+
+        private func isReadyToFinish() -> Bool {
+            if buffer.count >= Self.maxCollectedBytes { return true }
+            guard waitForTLSClientHello else {
+                return buffer.count >= 16
+            }
+            guard !buffer.isEmpty else { return false }
+            let first = buffer[buffer.startIndex]
+            if first == 0x16 {
+                // Fast-exit with 0ms added latency as soon as SNI is decoded.
+                if SNISniffer.extractTLSSNI(from: buffer) != nil { return true }
+                guard buffer.count >= 5 else { return false }
+                let b1 = buffer[buffer.startIndex + 1]
+                guard b1 == 0x03 else { return buffer.count >= 16 }
+                let recordLen = (Int(buffer[buffer.startIndex + 3]) << 8) | Int(buffer[buffer.startIndex + 4])
+                let expected = min(5 + recordLen, Self.maxCollectedBytes)
+                return buffer.count >= expected
+            }
+            return buffer.count >= 16
         }
 
         func start() {
             queue.async {
                 self.retainedSelf = self
-                if self.buffer.count >= 16 {
+                if self.isReadyToFinish() {
                     self.completeImmediately()
                     return
                 }
@@ -520,7 +556,12 @@ final class UpstreamBridge {
                 source.resume()
 
                 let timer = DispatchSource.makeTimerSource(queue: self.queue)
-                timer.schedule(deadline: .now() + self.timeoutSeconds)
+                let initialDelay = (!self.buffer.isEmpty && self.waitForTLSClientHello)
+                    ? min(self.timeoutSeconds, 0.35) : self.timeoutSeconds
+                if !self.buffer.isEmpty && self.waitForTLSClientHello {
+                    self.armedShortContinuation = true
+                }
+                timer.schedule(deadline: .now() + initialDelay)
                 timer.setEventHandler { [weak self] in
                     self?.finishAndCancelSource()
                 }
@@ -532,8 +573,10 @@ final class UpstreamBridge {
         private func drainAvailable() {
             guard !finished else { return }
             var tmp = [UInt8](repeating: 0, count: 16 * 1024)
-            while buffer.count < 16 {
-                let n = Darwin.read(clientFD, &tmp, tmp.count)
+            while !isReadyToFinish() {
+                let remaining = Self.maxCollectedBytes - buffer.count
+                guard remaining > 0 else { break }
+                let n = Darwin.read(clientFD, &tmp, min(tmp.count, remaining))
                 if n > 0 {
                     buffer.append(contentsOf: tmp[0..<n])
                 } else if n == 0 {
@@ -542,6 +585,12 @@ final class UpstreamBridge {
                 } else if errno == EINTR {
                     continue
                 } else if errno == EAGAIN || errno == EWOULDBLOCK {
+                    // Once we have initial TLS bytes, tighten the timer so a non-TLS binary
+                    // protocol starting with 0x16 0x03 never stalls beyond 350 ms.
+                    if waitForTLSClientHello, !buffer.isEmpty, !armedShortContinuation, let timer {
+                        armedShortContinuation = true
+                        timer.schedule(deadline: .now() + min(timeoutSeconds, 0.35))
+                    }
                     return
                 } else {
                     buffer.removeAll(keepingCapacity: false)
@@ -1643,10 +1692,31 @@ final class UpstreamBridge {
         })
     }
 
-    // MARK: - HTTP upstream
+    // MARK: - HTTP / HTTPS upstream
 
     private func httpProxy(client: NWConnection, host: String, port: Int, seed: Data) {
-        dialRemote(onReady: { [weak self] remote in
+        let currentNode = node
+        let makeParams: (NWInterface.InterfaceType?) -> NWParameters = { iface in
+            guard currentNode.type.lowercased() == "https" || currentNode.tls else {
+                return self.tcpParams(interface: iface)
+            }
+            let tls = NWProtocolTLS.Options()
+            let sni = currentNode.effectiveSNI
+            if !sni.isEmpty, IPv4Address(sni) == nil, IPv6Address(sni) == nil {
+                sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, sni)
+            }
+            if currentNode.skipCertVerify {
+                sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, _, complete in
+                    complete(true)
+                }, self.queue)
+            }
+            let params = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+            params.prohibitExpensivePaths = false
+            params.prohibitConstrainedPaths = false
+            if let iface { params.requiredInterfaceType = iface }
+            return params
+        }
+        dialRemote(makeParams: makeParams, onReady: { [weak self] remote in
             guard let self else { return }
             var connectReq = "CONNECT \(host):\(port) HTTP/1.1\r\nHost: \(host):\(port)\r\n"
             if let u = self.node.username, let p = self.node.password {

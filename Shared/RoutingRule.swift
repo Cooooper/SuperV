@@ -185,11 +185,55 @@ final class RuleEngine {
         let subRules: [RoutingRule] = {
             guard let data = AppGroup.defaults.data(forKey: AppGroup.Key.subscriptionRulesJSON),
                   let decoded = try? JSONDecoder().decode([RoutingRule].self, from: data) else { return [] }
-            return decoded
+            let repaired = Self.repairLegacySubscriptionRules(decoded)
+            if repaired.repairedCount > 0, let encoded = try? JSONEncoder().encode(repaired.rules) {
+                AppGroup.defaults.set(encoded, forKey: AppGroup.Key.subscriptionRulesJSON)
+            }
+            return repaired.rules
         }()
         let customText = AppGroup.defaults.string(forKey: AppGroup.Key.customRulesText) ?? ""
         let customRules = Self.parseCustomRules(customText)
         update(subscriptionRules: subRules, customRules: customRules, mode: mode)
+    }
+
+    /// Repairs cached subscription rules saved by older versions that ignored Clash `proxy-groups:`
+    /// and YAML `\Uxxxxxxxx` escapes (which mistakenly mapped bypass/adblock policy groups to `.proxy`).
+    static func repairLegacySubscriptionRules(_ rules: [RoutingRule]) -> (rules: [RoutingRule], repairedCount: Int) {
+        var repairedCount = 0
+        let fixed = rules.map { rule -> RoutingRule in
+            guard rule.source == "subscription", rule.action == .proxy, !rule.raw.isEmpty else {
+                return rule
+            }
+            let parts = rule.raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            let rawTarget: String
+            if rule.kind == .final, parts.count >= 2 {
+                rawTarget = parts[1]
+            } else if parts.count >= 3 {
+                rawTarget = parts[2]
+            } else {
+                return rule
+            }
+            let target = unquoteYAMLString("\"\(rawTarget)\"")
+            let upper = target.uppercased()
+            let directMarkers = ["DIRECT", "绕过", "直连", "国内", "BYPASS", "LOCAL", "LAN"]
+            let rejectMarkers = ["REJECT", "广告", "拦截", "ADBLOCK", "PRIVACY", "BLOCK"]
+            if rejectMarkers.contains(where: { upper.contains($0) }) {
+                repairedCount += 1
+                return RoutingRule(
+                    id: rule.id, kind: rule.kind, pattern: rule.pattern,
+                    action: .reject, raw: rule.raw, source: rule.source
+                )
+            }
+            if directMarkers.contains(where: { upper.contains($0) }) {
+                repairedCount += 1
+                return RoutingRule(
+                    id: rule.id, kind: rule.kind, pattern: rule.pattern,
+                    action: .direct, raw: rule.raw, source: rule.source
+                )
+            }
+            return rule
+        }
+        return (fixed, repairedCount)
     }
 
     static func loadFromAppGroup() -> RuleEngine {

@@ -22,6 +22,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var automaticProbe: Task<Void, Never>?
     private var drainingPackets = false
     private var packetBridge: PacketFlowHevBridge?
+    private var dnsHandler: TunnelDNSHandler?
     private var statsTimer: DispatchSourceTimer?
     private var peakMemoryMB: Double = 0
     private var trafficSessionID = UUID()
@@ -32,6 +33,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private let socksListenCandidates = ["127.0.0.1"]
     private let socksProbeHosts = ["127.0.0.1"]
     private let tunnelLocalIPv4 = "198.18.0.1"
+    private let tunnelDNSIPv4 = "198.18.0.2"
     private let tunnelLocalIPv6 = "fd00:feed::1"
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
@@ -67,6 +69,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                     let dial = remoteIP ?? node.server
                     self.ruleEngine.reloadFromAppGroup()
                     self.fakeIPPool.reset()
+                    self.dnsHandler?.stop()
+                    self.dnsHandler = TunnelDNSHandler(
+                        ruleEngine: self.ruleEngine,
+                        fakeIPPool: self.fakeIPPool,
+                        directBypassHost: node.server
+                    )
                     let bridge = UpstreamBridge(
                         node: node,
                         dialHost: dial,
@@ -190,10 +198,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // LocalHTTPProxy still listens for TunnelProbe CONNECT checks.
         settings.proxySettings = nil
 
-        // Resolve through the tunnel's HTTPS path while UDP relay is unavailable.
-        // Bootstrap by IP so the resolver does not need a separate DNS lookup.
-        let dns = NEDNSOverHTTPSSettings(servers: ["223.5.5.5", "223.6.6.6"])
-        dns.serverURL = URL(string: "https://cloudflare-dns.com/dns-query")
+        // Route all DNS queries into the tunnel (`198.18.0.2`) where `TunnelDNSHandler`
+        // synthesizes Fake-IPs (`198.18.1.x`) for proxied domains, suppresses IPv6/HTTPS
+        // records on proxied domains (preventing 5G IPv6 tunnel bypass and DNS poisoning),
+        // and resolves direct domains via excluded direct upstream DNS servers.
+        let dns = NEDNSSettings(servers: [tunnelDNSIPv4])
         dns.matchDomains = [""]
         settings.dnsSettings = dns
 
@@ -210,9 +219,13 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             NEIPv4Route(destinationAddress: "172.16.0.0", subnetMask: "255.240.0.0"),
             NEIPv4Route(destinationAddress: "192.168.0.0", subnetMask: "255.255.0.0"),
             NEIPv4Route(destinationAddress: "127.0.0.0", subnetMask: "255.0.0.0"),
-            // Keep tunnel-local /24 off the "send into tunnel" path for host sockets.
-            NEIPv4Route(destinationAddress: "198.18.0.0", subnetMask: "255.255.255.0"),
+            // Exclude ONLY the local tunnel interface IP (198.18.0.1/32); keep 198.18.0.2
+            // (virtual DNS) and 198.18.1.0–198.19.255.254 (Fake-IPs) inside the tunnel.
+            NEIPv4Route(destinationAddress: tunnelLocalIPv4, subnetMask: "255.255.255.255"),
         ]
+        for dnsIP in TunnelDNSHandler.directUpstreamIPv4s {
+            excluded.append(NEIPv4Route(destinationAddress: dnsIP, subnetMask: "255.255.255.255"))
+        }
         if let remoteIP, IPv4Address(remoteIP) != nil {
             excluded.append(NEIPv4Route(destinationAddress: remoteIP, subnetMask: "255.255.255.255"))
         }
@@ -462,7 +475,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // produced hev up>0 with socksAccept=0; packetFlow is the NE-authoritative path.
         var fd: Int32 = -1
         var how = "nil"
-        if let bridge = PacketFlowHevBridge(packetFlow: packetFlow) {
+        if let bridge = PacketFlowHevBridge(packetFlow: packetFlow, dnsHandler: dnsHandler) {
             bridge.start()
             packetBridge = bridge
             fd = bridge.hevFileDescriptor
@@ -671,6 +684,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         drainingPackets = false
         packetBridge?.stop()
         packetBridge = nil
+        dnsHandler?.stop()
+        dnsHandler = nil
         stopListeners()
         let memMB = currentMemoryFootprintMB()
         setTunMode(String(format: "stopped reason=%ld mem=%.1f/%.1fMB", reason.rawValue, memMB, peakMemoryMB))
@@ -720,6 +735,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             let modeRaw = String(raw.dropFirst("setMode:".count))
             if let mode = RoutingMode(rawValue: modeRaw) {
                 ruleEngine.setMode(mode)
+                dnsHandler?.clearCache()
                 AppGroup.defaults.set(mode.rawValue, forKey: AppGroup.Key.routingMode)
                 AppGroup.defaults.synchronize()
                 if let node = activeNode {
@@ -734,6 +750,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         if raw == "reloadRules" {
             ruleEngine.reloadFromAppGroup()
+            dnsHandler?.clearCache()
             completionHandler?(Data("ok".utf8))
             return
         }
@@ -785,6 +802,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 let applyUpstream = {
                     self.proxyServer?.replaceUpstream(node, dialHost: dial)
                     self.bridge?.replaceUpstream(node, dialHost: dial)
+                    self.dnsHandler?.setDirectBypassHost(node.server)
                     AppGroup.defaults.set(dial, forKey: "upstreamDialHost")
                     AppGroup.defaults.synchronize()
                     TrafficLogStore.append(TrafficEvent(host: dial, port: node.port, method: "TUNNEL", note: "switch \(node.name)"))

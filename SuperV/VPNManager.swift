@@ -49,7 +49,11 @@ final class VPNManager: ObservableObject {
     @Published var subscriptionRules: [RoutingRule] = {
         guard let data = AppGroup.defaults.data(forKey: AppGroup.Key.subscriptionRulesJSON),
               let decoded = try? JSONDecoder().decode([RoutingRule].self, from: data) else { return [] }
-        return decoded
+        let repaired = RuleEngine.repairLegacySubscriptionRules(decoded)
+        if repaired.repairedCount > 0, let encoded = try? JSONEncoder().encode(repaired.rules) {
+            AppGroup.defaults.set(encoded, forKey: AppGroup.Key.subscriptionRulesJSON)
+        }
+        return repaired.rules
     }()
     /// Node ID -> TCP handshake RTT in ms (`-1` means timeout/unreachable).
     @Published var nodeLatencies: [String: Int] = [:]
@@ -78,6 +82,17 @@ final class VPNManager: ObservableObject {
 
     var hasCriticalConnectivityFailure: Bool {
         guard !connectivityResults.isEmpty else { return false }
+        if routingMode != .direct {
+            if let tcp = connectivityResults.first(where: { $0.name == "节点 TCP" }), !tcp.ok {
+                return true
+            }
+            if let hs = connectivityResults.first(where: { $0.name == "SS 握手" }), !hs.ok {
+                return true
+            }
+            if let google = connectivityResults.first(where: { $0.name == "Google" }), !google.ok {
+                return true
+            }
+        }
         let passed = Set(connectivityResults.filter(\.ok).map(\.name))
         let reachableCount = [
             passed.contains("Google"),
@@ -103,14 +118,23 @@ final class VPNManager: ObservableObject {
             ].compactMap { name, ok in ok ? name : nil }
             if reachable.count == 4 {
                 connectivityStatusText = "Google、Baidu、GitHub、WeChat 都可达"
+            } else if routingMode != .direct,
+                      let tcp = connectivityResults.first(where: { $0.name == "节点 TCP" }), !tcp.ok {
+                connectivityStatusText = reachable.isEmpty
+                    ? "节点不可达，请切换节点或检查网络"
+                    : "代理节点不可达，仅国内直连可达"
+            } else if routingMode != .direct,
+                      let hs = connectivityResults.first(where: { $0.name == "SS 握手" }), !hs.ok {
+                connectivityStatusText = reachable.isEmpty
+                    ? "节点握手失败（\(hs.detail)），请切换节点或刷新订阅"
+                    : "代理握手失败（\(hs.detail)），外网不可达，请切换节点或刷新订阅"
+            } else if routingMode != .direct,
+                      let google = connectivityResults.first(where: { $0.name == "Google" }), !google.ok {
+                connectivityStatusText = reachable.isEmpty
+                    ? "外网不可达，点击查看诊断"
+                    : "外网不可达（仅\(reachable.joined(separator: "、"))可达），请切换节点"
             } else if reachable.isEmpty {
-                if let tcp = connectivityResults.first(where: { $0.name == "节点 TCP" }), !tcp.ok {
-                    connectivityStatusText = "节点不可达，请切换节点或检查网络"
-                } else if let hs = connectivityResults.first(where: { $0.name == "SS 握手" }), !hs.ok {
-                    connectivityStatusText = "节点握手失败（\(hs.detail)），请切换节点或刷新订阅"
-                } else {
-                    connectivityStatusText = "外网不可达，点击查看诊断"
-                }
+                connectivityStatusText = "网络不可达，点击查看诊断"
             } else {
                 connectivityStatusText = reachable.joined(separator: "、") + "可达"
             }

@@ -52,9 +52,12 @@ final class LocalHTTPProxy {
 
     private func upstreamTCPParams(interface: NWInterface.InterfaceType? = nil) -> NWParameters {
         let params: NWParameters
-        if upstream.type.lowercased() == "https" {
+        if upstream.type.lowercased() == "https" || upstream.tls {
             let tls = NWProtocolTLS.Options()
-            sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, upstream.server)
+            let sni = upstream.effectiveSNI
+            if !sni.isEmpty, IPv4Address(sni) == nil, IPv6Address(sni) == nil {
+                sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, sni)
+            }
             if upstream.skipCertVerify {
                 sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, _, complete in
                     complete(true)

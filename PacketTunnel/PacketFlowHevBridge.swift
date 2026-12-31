@@ -14,6 +14,7 @@ extension NEPacketTunnelFlow: PacketFlowIO {}
 /// and getsockopt utun scanning would attach hev to the wrong interface.
 final class PacketFlowHevBridge {
     private let packetFlow: PacketFlowIO
+    private let dnsHandler: TunnelDNSHandler?
     private let flowEnd: Int32
     private let ioQueue = DispatchQueue(label: "dev.superv.app.tun-bridge")
     private var running = false
@@ -35,7 +36,7 @@ final class PacketFlowHevBridge {
     /// hevEnd is the FD to pass into Socks5Tunnel.run; caller must not close it while hev runs.
     let hevFileDescriptor: Int32
 
-    init?(packetFlow: PacketFlowIO) {
+    init?(packetFlow: PacketFlowIO, dnsHandler: TunnelDNSHandler? = nil) {
         var fds: [Int32] = [0, 0]
         // Prefer SEQPACKET (record boundaries, utun-like). Fall back to DGRAM.
         var rc = fds.withUnsafeMutableBufferPointer { buf in
@@ -62,6 +63,7 @@ final class PacketFlowHevBridge {
         setsockopt(fds[1], SOL_SOCKET, SO_SNDBUF, &bufSize, socklen_t(MemoryLayout.size(ofValue: bufSize)))
 
         self.packetFlow = packetFlow
+        self.dnsHandler = dnsHandler
         self.flowEnd = fds[0]
         self.hevFileDescriptor = fds[1]
     }
@@ -109,6 +111,17 @@ final class PacketFlowHevBridge {
                 guard let self, self.running else { return }
                 autoreleasepool {
                     for (packet, protocolNumber) in zip(packets, protocols) {
+                        self.noteOutbound(packet)
+                        if let dnsHandler = self.dnsHandler,
+                           protocolNumber.int32Value == AF_INET,
+                           dnsHandler.handleIPv4Packet(packet, writeReply: { [weak self] reply in
+                               self?.ioQueue.async { [weak self] in
+                                   guard let self, self.running else { return }
+                                   _ = self.packetFlow.writePackets([reply], withProtocols: [NSNumber(value: AF_INET)])
+                               }
+                           }) {
+                            continue
+                        }
                         // HEV strips the Darwin AF header before handing the IP payload to lwIP.
                         let frameLen = 4 + packet.count
                         if self.writeBuffer.count < frameLen {
@@ -119,7 +132,6 @@ final class PacketFlowHevBridge {
                             self.writeBuffer.replaceSubrange(0..<4, with: afBytes)
                         }
                         packet.copyBytes(to: &self.writeBuffer[4], count: packet.count)
-                        self.noteOutbound(packet)
                         let written = self.writeBuffer.withUnsafeBytes { raw -> Int in
                             guard let base = raw.baseAddress else { return -1 }
                             return Darwin.write(self.flowEnd, base, frameLen)
@@ -208,6 +220,10 @@ final class PacketFlowHevBridge {
     }
 
     var protoSummary: String {
-        "v4t/u/o=\(v4TCP)/\(v4UDP)/\(v4Other) v6t/u/o=\(v6TCP)/\(v6UDP)/\(v6Other)"
+        let base = "v4t/u/o=\(v4TCP)/\(v4UDP)/\(v4Other) v6t/u/o=\(v6TCP)/\(v6UDP)/\(v6Other)"
+        if let dns = dnsHandler?.summary {
+            return "\(base) \(dns)"
+        }
+        return base
     }
 }
