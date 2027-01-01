@@ -188,6 +188,14 @@ enum TunnelProbe {
                             #else
                             finish(.failure(e))
                             #endif
+                        case .waiting:
+                            #if os(iOS)
+                            if allowFallback {
+                                conn.cancel()
+                                let next: NWInterface.InterfaceType? = (iface == nil) ? .cellular : nil
+                                attempt(next, allowFallback: false)
+                            }
+                            #endif
                         case .cancelled: break
                         default: break
                         }

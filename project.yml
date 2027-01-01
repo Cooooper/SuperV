@@ -26,6 +26,11 @@ targets:
           - Info-macOS.plist
           - SuperVMac.entitlements
       - path: Shared
+      - path: PacketTunnel/Blake3.swift
+      - path: PacketTunnel/ShadowsocksAEAD.swift
+      - path: PacketTunnel/Shadowsocks2022.swift
+      - path: PacketTunnel/Trojan.swift
+      - path: PacketTunnel/VLESS.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app
@@ -139,6 +144,11 @@ targets:
           - Info.plist
           - SuperV.entitlements
       - path: Shared
+      - path: PacketTunnel/Blake3.swift
+      - path: PacketTunnel/ShadowsocksAEAD.swift
+      - path: PacketTunnel/Shadowsocks2022.swift
+      - path: PacketTunnel/Trojan.swift
+      - path: PacketTunnel/VLESS.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.superv.app.mac

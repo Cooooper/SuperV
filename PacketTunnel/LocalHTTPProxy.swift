@@ -106,17 +106,19 @@ final class LocalHTTPProxy {
                 switch state {
                 case .ready:
                     finishOK(remote)
-                case .failed:
+                case .failed, .waiting:
                     #if os(iOS)
                     if allowFallback, !box.finished {
                         remote.cancel()
                         let next: NWInterface.InterfaceType? = (iface == nil) ? .cellular : nil
                         attempt(next, allowFallback: false)
-                    } else {
+                    } else if case .failed = state {
                         finishFail()
                     }
                     #else
-                    finishFail()
+                    if case .failed = state {
+                        finishFail()
+                    }
                     #endif
                 case .cancelled:
                     break

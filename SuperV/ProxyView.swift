@@ -16,6 +16,7 @@ struct ProxyView: View {
     @State private var subscriptionAuthURL: IdentifiableURL?
     @State private var connectivityAuthURL: IdentifiableURL?
     @State private var rootAuthURL: IdentifiableURL?
+    @State private var pausedVPNForAuth = false
     @State private var draftName = ""
     @State private var draftURL = ""
     @State private var pasteText = ""
@@ -165,9 +166,19 @@ struct ProxyView: View {
     }
 
     private func openInAppAuthBrowser(_ url: URL, target: AuthSheetTarget = .subscription) {
-        if vpn.isConnected && vpn.hasCriticalConnectivityFailure {
+        let host = url.host ?? ""
+        let portalRoutedThroughProxy = !host.isEmpty && vpn.explainRule(host: host, port: 443).action == .proxy
+        if vpn.isConnected && (
+            vpn.hasCriticalConnectivityFailure
+                || vpn.connectivityResults.isEmpty
+                || vpn.routingMode == .global
+                || portalRoutedThroughProxy
+        ) {
+            pausedVPNForAuth = true
             vpn.disconnect()
-            vpn.showToast("已暂停失效代理以便完成授权")
+            vpn.showToast("已暂停代理以便完成授权")
+        } else {
+            pausedVPNForAuth = false
         }
         #if os(iOS)
         switch target {
@@ -185,6 +196,20 @@ struct ProxyView: View {
 
     private func handleAuthBrowserDismissed(closeSubscriptionSheetOnSuccess: Bool) {
         #if os(iOS)
+        let shouldReconnect = pausedVPNForAuth
+        pausedVPNForAuth = false
+
+        let finishAfterUpdate: () -> Void = {
+            if closeSubscriptionSheetOnSuccess { showSubscriptions = false }
+            Task {
+                await vpn.testAllNodesLatency()
+                let foundWorking = vpn.selectFastestNode()
+                if shouldReconnect && foundWorking && !vpn.isConnected {
+                    await vpn.connect()
+                }
+            }
+        }
+
         let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let currentURL = vpn.subscriptionURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let looksLikeSubURL: Bool = {
@@ -205,9 +230,8 @@ struct ProxyView: View {
         if clip.contains("proxies:") || clip.contains("[Proxy]") {
             vpn.importSubscriptionText(clip)
             if vpn.lastError == nil {
-                vpn.showToast("已导入剪贴板配置，正在测速…")
-                if closeSubscriptionSheetOnSuccess { showSubscriptions = false }
-                autoProbeAndSelectFastest()
+                vpn.showToast("已导入剪贴板配置，正在实测可用节点…")
+                finishAfterUpdate()
             }
             return
         }
@@ -218,8 +242,7 @@ struct ProxyView: View {
             Task {
                 await vpn.fetchSubscription()
                 if vpn.lastError == nil {
-                    if closeSubscriptionSheetOnSuccess { showSubscriptions = false }
-                    autoProbeAndSelectFastest()
+                    finishAfterUpdate()
                 }
             }
             return
@@ -230,8 +253,7 @@ struct ProxyView: View {
             Task {
                 await vpn.fetchSubscription()
                 if vpn.lastError == nil {
-                    if closeSubscriptionSheetOnSuccess { showSubscriptions = false }
-                    autoProbeAndSelectFastest()
+                    finishAfterUpdate()
                 }
             }
         }

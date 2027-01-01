@@ -146,10 +146,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                     // Start the packet bridge before reporting that the Mac is connected.
                     guard self.startTun2Socks() else { throw TunnelError.packetBridgeFailed }
                     #else
-                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                        guard let self, self.activeNode != nil else { return }
-                        self.selfTestSOCKSThenStartHev()
-                    }
+                    // Start PacketFlowHevBridge + in-tunnel Fake-IP DNS immediately so there is
+                    // zero 2-second startup blackhole waiting on diagnostic probes.
+                    _ = self.startTun2Socks(selfTest: "fast-start")
                     #endif
 
                     self.startAutomaticProbe(node: node)
@@ -752,6 +751,20 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             ruleEngine.reloadFromAppGroup()
             dnsHandler?.clearCache()
             completionHandler?(Data("ok".utf8))
+            return
+        }
+        if raw.hasPrefix("probeNode:") {
+            let nodeID = String(raw.dropFirst("probeNode:".count))
+            guard let data = AppGroup.defaults.data(forKey: AppGroup.Key.nodesJSON),
+                  let nodes = try? JSONDecoder().decode([ProxyNode].self, from: data),
+                  let node = nodes.first(where: { $0.id == nodeID }) else {
+                completionHandler?(Data("-1".utf8))
+                return
+            }
+            Task {
+                let ms = await NodeProbe.measureHTTP204(node: node)
+                completionHandler?(Data("\(ms)".utf8))
+            }
             return
         }
         if raw == "probe" {

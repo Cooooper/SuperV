@@ -34,6 +34,8 @@ enum MacProxyIntegrationTests {
             print("PASS: Direct L3 flow preserves rawIP despite unresolvable SNI and relays large payloads non-blocking")
             try testSS2022LoopbackRelay()
             print("PASS: SS2022 SIP022+SIP023 loopback relay succeeds end-to-end")
+            try await testNodeProbeHTTP204RealHandshake()
+            print("PASS: NodeProbe verifies real HTTP 204 through proxy and rejects TCP-only 0-byte FIN dead nodes")
             try verifyHTTPUpstream(acceptsCONNECT: true)
             print("PASS: native SOCKS stream relays bytes through an authenticated HTTP upstream")
             try verifyHTTPUpstream(acceptsCONNECT: false)
@@ -1091,6 +1093,64 @@ enum MacProxyIntegrationTests {
         try require(healed[0].action == .direct, "Expected baidu.com healed to DIRECT")
         try require(healed[1].action == .reject, "Expected ad.example.com healed to REJECT")
         try require(healed[2].action == .proxy, "Expected google.com kept as PROXY")
+    }
+
+    private static func testNodeProbeHTTP204RealHandshake() async throws {
+        let queue = DispatchQueue(label: "SuperVMacTests.nodeprobe")
+
+        // 1. Mock HTTP CONNECT proxy returning real HTTP 204 -> NodeProbe must succeed (>0 ms)
+        let okListener = try NWListener(using: .tcp, on: .any)
+        let okReady = DispatchSemaphore(value: 0)
+        var okPort: UInt16 = 0
+        okListener.stateUpdateHandler = { state in
+            if case .ready = state { okPort = okListener.port?.rawValue ?? 0; okReady.signal() }
+        }
+        okListener.newConnectionHandler = { conn in
+            conn.start(queue: queue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                conn.send(content: Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8), completion: .contentProcessed { _ in
+                    conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                        conn.send(content: Data("HTTP/1.1 204 No Content\r\n\r\n".utf8), completion: .contentProcessed { _ in
+                            conn.cancel()
+                        })
+                    }
+                })
+            }
+        }
+        okListener.start(queue: queue)
+        defer { okListener.cancel() }
+        try require(okReady.wait(timeout: .now() + 5) == .success && okPort > 0, "NodeProbe ok HTTP listener failed")
+
+        let okNode = ProxyNode(name: "OK-HTTP", type: "http", server: "127.0.0.1", port: Int(okPort))
+        let okMs = await NodeProbe.measureHTTP204(node: okNode, timeoutSeconds: 3)
+        try require(okMs > 0, "Expected NodeProbe > 0 ms on working HTTP proxy, got \(okMs)")
+
+        // 2. Mock TCP server accepting TCP then immediately closing with 0-byte FIN (simulating expired SS2022 credential)
+        let deadListener = try NWListener(using: .tcp, on: .any)
+        let deadReady = DispatchSemaphore(value: 0)
+        var deadPort: UInt16 = 0
+        deadListener.stateUpdateHandler = { state in
+            if case .ready = state { deadPort = deadListener.port?.rawValue ?? 0; deadReady.signal() }
+        }
+        deadListener.newConnectionHandler = { conn in
+            conn.start(queue: queue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                conn.cancel()
+            }
+        }
+        deadListener.start(queue: queue)
+        defer { deadListener.cancel() }
+        try require(deadReady.wait(timeout: .now() + 5) == .success && deadPort > 0, "NodeProbe dead listener failed")
+
+        let method = Shadowsocks2022.Method.aes256
+        let keyA = Data(repeating: 0x33, count: 32).base64EncodedString()
+        let keyB = Data(repeating: 0x44, count: 32).base64EncodedString()
+        let deadNode = ProxyNode(
+            name: "Dead-SS2022", type: "ss", server: "127.0.0.1", port: Int(deadPort),
+            password: "\(keyA):\(keyB)", cipher: method.rawValue
+        )
+        let deadMs = await NodeProbe.measureHTTP204(node: deadNode, timeoutSeconds: 3)
+        try require(deadMs == -1, "Expected NodeProbe == -1 on 0-byte FIN dead SS2022 node, got \(deadMs)")
     }
 
     private struct TestFailure: Error, CustomStringConvertible {

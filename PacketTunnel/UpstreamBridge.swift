@@ -1296,6 +1296,15 @@ final class UpstreamBridge {
                     #else
                     finishFail("dial \(label) \(e)")
                     #endif
+                case .waiting:
+                    #if os(iOS)
+                    if allowFallback, !box.finished {
+                        remote.cancel()
+                        let next: NWInterface.InterfaceType? = (iface == .cellular) ? nil : .cellular
+                        let nextLabel = (next == .cellular) ? "cellular-after-wait" : "any-after-wait"
+                        attempt(next, label: nextLabel, allowFallback: false)
+                    }
+                    #endif
                 case .cancelled:
                     break
                 default:

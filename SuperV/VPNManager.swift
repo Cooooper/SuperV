@@ -471,6 +471,7 @@ final class VPNManager: ObservableObject {
             }
             lastError = nil
             saveSelection()
+            reloadConnectedNodeIfNeeded()
         } catch {
             lastError = "导入失败：\(error.localizedDescription)"
         }
@@ -667,6 +668,7 @@ final class VPNManager: ObservableObject {
             }
             lastError = nil
             saveSelection()
+            reloadConnectedNodeIfNeeded()
             CloudSyncManager.push(subscriptions: subscriptions, customRules: customRulesText, routingMode: routingMode)
         } catch {
             let msg = "拉取失败：\(error.localizedDescription)"
@@ -998,6 +1000,22 @@ final class VPNManager: ObservableObject {
         try? session.sendProviderMessage(Data(message.utf8)) { _ in }
     }
 
+    /// Pushes refreshed node credentials/server/port into a running tunnel even when the node name stays identical.
+    private func reloadConnectedNodeIfNeeded() {
+        guard status == .connected, let nodeID = selectedNodeID else { return }
+        #if os(macOS)
+        reconnectAfterNodeChange()
+        #else
+        guard let session = manager?.connection as? NETunnelProviderSession else { return }
+        resetConnectivityProbe()
+        try? session.sendProviderMessage(Data("switchNode:\(nodeID)".utf8)) { [weak self] _ in
+            Task { @MainActor in
+                self?.scheduleAutoProbeIngest()
+            }
+        }
+        #endif
+    }
+
     // MARK: - v0.2+ Concurrent Node Latency Testing
 
     func testAllNodesLatency() async {
@@ -1006,73 +1024,65 @@ final class VPNManager: ObservableObject {
         defer { isTestingLatencies = false }
 
         let targets = nodes
-        let maxConcurrent = 8
+        let useTunnelProbe = (status == .connected)
+        let session = useTunnelProbe ? (manager?.connection as? NETunnelProviderSession) : nil
+        let maxConcurrent = useTunnelProbe ? 6 : 8
+
         await withTaskGroup(of: (String, Int).self) { group in
             var iterator = targets.makeIterator()
+            func enqueue(_ node: ProxyNode) {
+                group.addTask {
+                    let ms: Int
+                    if let session {
+                        ms = await Self.probeNodeViaTunnel(session: session, nodeID: node.id)
+                    } else {
+                        ms = await NodeProbe.measureHTTP204(node: node)
+                    }
+                    return (node.id, ms)
+                }
+            }
             for _ in 0..<min(maxConcurrent, targets.count) {
                 if let node = iterator.next() {
-                    group.addTask {
-                        let ms = await Self.probeNodeTCP(host: node.server, port: node.port)
-                        return (node.id, ms)
-                    }
+                    enqueue(node)
                 }
             }
             for await (id, ms) in group {
                 nodeLatencies[id] = ms
                 if let next = iterator.next() {
-                    group.addTask {
-                        let nextMs = await Self.probeNodeTCP(host: next.server, port: next.port)
-                        return (next.id, nextMs)
-                    }
+                    enqueue(next)
                 }
             }
         }
     }
 
-    func selectFastestNode() {
+    @discardableResult
+    func selectFastestNode() -> Bool {
         let ranked = nodes.compactMap { node -> (ProxyNode, Int)? in
             guard let ms = nodeLatencies[node.id], ms > 0 else { return nil }
             return (node, ms)
         }.sorted { $0.1 < $1.1 }
         guard let best = ranked.first else {
-            showToast("请先测速或暂无可达节点")
-            return
+            let testedAny = nodes.contains { nodeLatencies[$0.id] != nil }
+            showToast(testedAny
+                ? "当前订阅所有节点均无法连通外网，请重新授权更新订阅或切换其他订阅"
+                : "请先测速或暂无可达节点", duration: 3.5)
+            return false
         }
         selectNode(best.0.id)
         showToast("已选最快节点：\(best.0.name)（\(best.1) ms）")
+        return true
     }
 
-    private nonisolated static func probeNodeTCP(host: String, port: Int, timeoutSeconds: Double = 2.5) async -> Int {
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else { return -1 }
-        return await withCheckedContinuation { cont in
-            let queue = DispatchQueue(label: "dev.superv.app.rtt.\(UUID().uuidString)")
-            let conn = NWConnection(to: .hostPort(host: NWEndpoint.Host(host), port: nwPort), using: .tcp)
-            let start = Date()
-            let lock = NSLock()
-            var finished = false
-            func complete(_ ms: Int) {
-                lock.lock()
-                guard !finished else { lock.unlock(); return }
-                finished = true
-                lock.unlock()
-                conn.stateUpdateHandler = nil
-                conn.cancel()
-                cont.resume(returning: ms)
-            }
-            conn.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
-                    complete(ms)
-                case .failed:
-                    complete(-1)
-                default:
-                    break
+    private nonisolated static func probeNodeViaTunnel(session: NETunnelProviderSession, nodeID: String) async -> Int {
+        await withCheckedContinuation { cont in
+            do {
+                try session.sendProviderMessage(Data("probeNode:\(nodeID)".utf8)) { data in
+                    let raw = data.flatMap { String(data: $0, encoding: .utf8) }?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "-1"
+                    cont.resume(returning: Int(raw) ?? -1)
                 }
-            }
-            conn.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + timeoutSeconds) {
-                complete(-1)
+            } catch {
+                cont.resume(returning: -1)
             }
         }
     }

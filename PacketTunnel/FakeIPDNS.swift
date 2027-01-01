@@ -456,15 +456,23 @@ final class TunnelDNSHandler {
             }
         }
 
-        sendUDPDirect(queryData, server: Self.directUpstreamIPv4s[0], timeoutSeconds: 1.2) { [weak self] udpResp in
+        sendUDPDirect(queryData, server: Self.directUpstreamIPv4s[0], timeoutSeconds: 1.0) { [weak self] udpResp in
             if let udpResp, udpResp.count >= 12 {
                 finish(udpResp)
                 return
             }
             guard let self else { return }
-            // Fallback to RFC 8484 DoH by IP when corporate Wi-Fi blocks outbound UDP :53.
-            self.sendDoHDirect(queryData) { dohResp in
-                finish(dohResp)
+            let secondary = Self.directUpstreamIPv4s.count > 2 ? Self.directUpstreamIPv4s[2] : Self.directUpstreamIPv4s[0]
+            self.sendUDPDirect(queryData, server: secondary, timeoutSeconds: 1.0) { [weak self] secondResp in
+                if let secondResp, secondResp.count >= 12 {
+                    finish(secondResp)
+                    return
+                }
+                guard let self else { return }
+                // Fallback to RFC 8484 DoH by IP when corporate Wi-Fi blocks outbound UDP :53.
+                self.sendDoHDirect(queryData) { dohResp in
+                    finish(dohResp)
+                }
             }
         }
     }
